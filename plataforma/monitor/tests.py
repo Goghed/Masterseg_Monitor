@@ -304,3 +304,44 @@ class RelatorioTest(TestCase):
         secoes = {s["chave"]: [i["nome"] for i in s["itens"]]
                   for s in self.client.get(f"/api/cliente/{cli.chave}/").json()["secoes"]}
         self.assertEqual(secoes, {"seguranca": ["Facial Hall"], "comunicacao": ["CIP 850"]})
+
+    def test_olt_eventos(self):
+        from .models import Evento
+        from .servicos import processar_relatorio
+        cli = Cliente.objects.create(nome="Condomínio Fibra", chave="8000")
+        ag = Agente.objects.create(cliente=cli)
+        olt = Equipamento.objects.create(cliente=cli, nome="OLT", categoria="olt", ip="10.0.0.2")
+
+        def onu(i, online=True, rx=-20.0, pon="0/1"):
+            return {"id": f"{pon}/{i}", "mac": f"00:00:00:00:00:{i:02d}", "descricao": f"Apto {i}",
+                    "online": online, "rx_dbm": rx if online else None, "sinal_fraco": online and rx < -27}
+
+        def relatorio(onus):
+            pons = {}
+            for o in onus:
+                p = pons.setdefault(o["id"].rsplit("/", 1)[0], {"porta": o["id"].rsplit("/", 1)[0], "onus": 0, "online": 0})
+                p["onus"] += 1
+                p["online"] += o["online"]
+            processar_relatorio(ag, {"resultados": [{"id": olt.pk, "online": True, "latencia_ms": 1.0, "perda_pct": 0,
+                                                     "detalhes": {"olt": {"onus": onus, "pons": list(pons.values()),
+                                                                          "total_onus": len(onus)}}}]})
+
+        base = [onu(i) for i in range(1, 6)] + [onu(1, pon="0/2")]
+        relatorio(base)
+        # PON 0/1 inteira cai (5 ONUs) e a ONU da 0/2 fica com sinal fraco.
+        relatorio([onu(i, online=False) for i in range(1, 6)] + [onu(1, rx=-28.5, pon="0/2")])
+        self.assertEqual(Evento.objects.filter(tipo=Evento.Tipo.PON_QUEDA).count(), 1)
+        self.assertEqual(Evento.objects.filter(tipo=Evento.Tipo.ONU_OFFLINE).count(), 0)
+        self.assertEqual(Evento.objects.get(tipo=Evento.Tipo.ONU_SINAL).referencia, "sinal:0/2/1")
+        # Volta tudo; depois só uma ONU cai.
+        relatorio(base)
+        self.assertFalse(Evento.objects.filter(resolvido_em__isnull=True,
+                                               tipo__in=[Evento.Tipo.PON_QUEDA, Evento.Tipo.ONU_SINAL]).exists())
+        relatorio([onu(1, online=False)] + base[1:])
+        self.assertEqual(Evento.objects.get(tipo=Evento.Tipo.ONU_OFFLINE).titulo, "OLT: ONU 0/1/1 (Apto 1) caiu")
+
+    def test_etiqueta_gold(self):
+        Cliente.objects.create(nome="Ouro", chave="9999", gold=True)
+        staff = User.objects.create_user("s", password="x", is_staff=True)
+        self.client.force_login(staff)
+        self.assertContains(self.client.get(reverse("cad_clientes")), 'class="etiqueta etiqueta-gold">GOLD<')

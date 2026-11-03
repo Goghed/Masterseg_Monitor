@@ -174,6 +174,56 @@ def _comparar_alarme(eq, antigo, novo, agora):
                          titulo=f"{eq.nome}: {nome} {ROTULO_ARMACAO[estado]}"[:200])
 
 
+QUEDA_PON_MIN = 3  # ONUs caindo juntas na mesma PON a partir disso viram um evento só
+
+
+def _nome_onu(o):
+    return f"ONU {o.get('id')}" + (f" ({o['descricao']})" if o.get("descricao") else "")
+
+
+def _comparar_olt(eq, antigo, novo, agora):
+    """ONU que cai ou volta, queda em massa na mesma PON e sinal óptico fraco."""
+    ant = {o.get("id"): o for o in antigo.get("onus", [])}
+    caidas = [o for o in novo.get("onus", []) if not o.get("online") and ant.get(o.get("id"), {}).get("online")]
+    voltaram = [o for o in novo.get("onus", []) if o.get("online") and ant.get(o.get("id")) is not None
+                and not ant[o.get("id")].get("online")]
+
+    por_pon = {}
+    for o in caidas:
+        por_pon.setdefault(o["id"].rsplit("/", 1)[0], []).append(o)
+    for pon, lista in por_pon.items():
+        if len(lista) >= QUEDA_PON_MIN:
+            criar_evento(cliente=eq.cliente, equipamento=eq, tipo=Evento.Tipo.PON_QUEDA,
+                         severidade=Evento.Severidade.CRITICO, referencia=f"pon:{pon}", criado_em=agora,
+                         titulo=f"{eq.nome}: {len(lista)} ONUs caíram juntas na PON {pon}",
+                         detalhe="ONUs: " + ", ".join(_nome_onu(o) for o in lista[:20])
+                         + (f" e mais {len(lista) - 20}." if len(lista) > 20 else "."))
+            continue
+        for o in lista:
+            criar_evento(cliente=eq.cliente, equipamento=eq, tipo=Evento.Tipo.ONU_OFFLINE,
+                         severidade=Evento.Severidade.AVISO, referencia=f"onu:{o['id']}", criado_em=agora,
+                         titulo=f"{eq.nome}: {_nome_onu(o)} caiu"[:200],
+                         detalhe=f"MAC {o.get('mac') or '?'}.")
+    for o in voltaram:
+        Evento.objects.filter(equipamento=eq, resolvido_em__isnull=True, tipo=Evento.Tipo.ONU_OFFLINE,
+                              referencia=f"onu:{o['id']}").update(resolvido_em=agora)
+    pons_ok = {p.get("porta") for p in novo.get("pons", []) if p.get("onus") and p.get("online") == p.get("onus")}
+    Evento.objects.filter(equipamento=eq, resolvido_em__isnull=True, tipo=Evento.Tipo.PON_QUEDA,
+                          referencia__in=[f"pon:{p}" for p in pons_ok]).update(resolvido_em=agora)
+
+    for o in novo.get("onus", []):
+        fraco, fraco_antes = o.get("sinal_fraco"), ant.get(o.get("id"), {}).get("sinal_fraco")
+        ref = f"sinal:{o.get('id')}"
+        if fraco and not fraco_antes:
+            criar_evento(cliente=eq.cliente, equipamento=eq, tipo=Evento.Tipo.ONU_SINAL,
+                         severidade=Evento.Severidade.AVISO, referencia=ref, criado_em=agora,
+                         titulo=f"{eq.nome}: sinal fraco na {_nome_onu(o)}"[:200],
+                         detalhe=f"A ONU recebe {o.get('rx_dbm')} dBm (o limite usado é -27 dBm).")
+        elif fraco is False and fraco_antes:
+            Evento.objects.filter(equipamento=eq, resolvido_em__isnull=True, tipo=Evento.Tipo.ONU_SINAL,
+                                  referencia=ref).update(resolvido_em=agora)
+
+
 def _comparar_detalhes(eq, antigos, novos, agora):
     """Gera eventos a partir de mudanças nos detalhes (canais do NVR, HDs)."""
     # Canais (câmeras dentro do gravador); os que não estão em uso não geram evento.
@@ -202,6 +252,8 @@ def _comparar_detalhes(eq, antigos, novos, agora):
 
     if isinstance(novos.get("alarme"), dict):
         _comparar_alarme(eq, antigos.get("alarme") or {}, novos["alarme"], agora)
+    if isinstance(novos.get("olt"), dict) and isinstance(antigos.get("olt"), dict):
+        _comparar_olt(eq, antigos["olt"], novos["olt"], agora)
 
     # HDs
     hdds_ant = {str(h.get("id")): h for h in antigos.get("hdds", [])}

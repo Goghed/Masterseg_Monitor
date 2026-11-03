@@ -42,6 +42,11 @@ PADRAO_POR_TIPO = {
     Evento.Tipo.LINK_SATURADO: (D.AVISAR_CLIENTE, 4,
                                 "Link no limite do contratado: verificar o que está consumindo ou propor upgrade."),
     Evento.Tipo.FAILOVER: (D.AGUARDAR, 4, "Failover funcionou e o local continua conectado; acompanhar o link principal."),
+    Evento.Tipo.PON_QUEDA: (D.CHAMAR_TECNICO, 2,
+                            "Várias ONUs da mesma PON caíram juntas: fibra principal, splitter ou porta da OLT."),
+    Evento.Tipo.ONU_OFFLINE: (D.AGUARDAR, 3, "ONU isolada sem sinal: costuma ser energia desligada no ponto; acompanhar."),
+    Evento.Tipo.ONU_SINAL: (D.AGUARDAR, 4,
+                            "Sinal óptico perto do limite: programar limpeza de conectores ou revisão da fibra."),
     Evento.Tipo.ALARME_DISPARO: (D.AVISAR_CLIENTE, 1,
                                  "Disparo de alarme: conferir as câmeras da área e contatar o cliente ou responsável."),
 }

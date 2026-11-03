@@ -4,9 +4,10 @@ from .dahua import DahuaCGI
 from .generico import Generico
 from .hikvision import HikvisionISAPI
 from .mikrotik import MikroTik
+from .olt_intelbras import IntelbrasOLT
 from .sip import PabxSIP
 
-DRIVERS = {d.nome: d for d in (HikvisionISAPI, DahuaCGI, MikroTik, PabxSIP, CommboxMIO, Generico)}
+DRIVERS = {d.nome: d for d in (HikvisionISAPI, DahuaCGI, MikroTik, PabxSIP, CommboxMIO, IntelbrasOLT, Generico)}
 
 # Ordem da detecção automática por fabricante cadastrado.
 ORDEM_DETECCAO = {
@@ -26,6 +27,8 @@ def escolher_driver(equip):
         return MikroTik  # MikroTik com usuário cadastrado: sempre pela API dele
     if equip.get("fabricante") == "commbox":
         return CommboxMIO
+    if equip.get("categoria") == "olt" and equip.get("fabricante") in ("intelbras", "outro", ""):
+        return IntelbrasOLT  # CLI via Telnet
     if equip.get("categoria") == "pabx":
         return PabxSIP  # central telefônica: teste SIP, não precisa de usuário
     if equip.get("categoria") in CATEGORIAS_SEM_API or not equip.get("usuario"):

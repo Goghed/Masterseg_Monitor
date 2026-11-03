@@ -353,6 +353,9 @@
 
       const todos = d.secoes.flatMap((s) => s.itens);
       equipTicks = todos;
+      const linhas = Math.min(3, Math.ceil(todos.length / 50)) || 1;
+      $("#saude-ticks").style.setProperty("--colunas", Math.ceil(todos.length / linhas) || 1);
+      $("#saude-ticks").dataset.linhas = linhas;
       $("#saude-ticks").innerHTML = todos.map((e, i) => `<i data-st="${e.status}" data-i="${i}" tabindex="0"
         ${e.incidente && e.incidente.chamar_tecnico ? 'data-tecnico="true"' : ""}
         aria-label="${esc(e.nome)}: ${ROTULO_STATUS[e.status]}${e.incidente ? `. ${esc(e.incidente.titulo)}` : ""}"></i>`).join("");
@@ -445,6 +448,7 @@
         <div class="canais">${det.canais.map((c) => `<i data-on="${c.online !== false}" title="Canal ${esc(c.id)} ${esc(c.nome || "")}: ${c.online !== false ? "com sinal" : "sem sinal"}"></i>`).join("")}</div></div>`);
     }
     const disparando = det.alarme ? blocoAlarme(det.alarme, extras) : false;
+    if (det.olt) blocoOlt(det.olt, extras);
     (det.hdds || []).forEach((h) => {
       const ok = (h.status || "ok") === "ok";
       const usado = h.capacidade_gb && h.livre_gb != null ? 100 * (1 - h.livre_gb / h.capacidade_gb) : null;
@@ -496,6 +500,27 @@
         ${fora.length ? `<ul class="al-zonas">${fora.slice(0, 12).map((z) => `<li data-estado="${esc(z.estado)}">${esc(nomeZona(z))}: ${ROTULO_ZONA[z.estado] || esc(z.estado)}</li>`).join("")}${fora.length > 12 ? `<li>e mais ${fora.length - 12}</li>` : ""}</ul>` : ""}` : ""}
     </div>`);
     return disparando;
+  }
+
+  // OLT: portas PON e cada ONU com a potência óptica (fora do ar e sinal fraco primeiro).
+  const fmtDbm = (v) => (v == null ? "—" : `${v.toFixed(1)} dBm`);
+  function blocoOlt(olt, extras) {
+    const onus = [...(olt.onus || [])].sort((a, b) =>
+      (a.online - b.online) || (!!b.sinal_fraco - !!a.sinal_fraco) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+    const fora = olt.total_onus - olt.onus_online;
+    extras.push(`<div class="olt">
+      <h3>ONUs: ${olt.onus_online} de ${olt.total_onus} online${fora ? `, ${fora} fora do ar` : ""}${olt.sinal_fraco ? `, ${olt.sinal_fraco} com sinal fraco` : ""}</h3>
+      <div class="olt-pons">${(olt.pons || []).map((p) => `<div class="olt-pon" data-ok="${p.online === p.onus}">
+        <b>PON ${esc(p.porta)}</b><span>${p.online} de ${p.onus} ONUs</span>
+        <span>TX ${fmtDbm(p.tx_dbm)}${p.temperatura_c != null ? ` · ${p.temperatura_c} °C` : ""}</span></div>`).join("")}</div>
+      ${onus.length ? `<details class="olt-onus"><summary>Ver as ${onus.length} ONUs e a potência de cada uma</summary>
+        <div class="olt-tabela"><table><thead><tr><th>ONU</th><th>Descrição</th><th>Situação</th><th>RX (ONU)</th><th>TX (ONU)</th><th>Modelo</th><th>MAC</th></tr></thead>
+        <tbody>${onus.map((o) => `<tr data-estado="${!o.online ? "fora" : o.sinal_fraco ? "fraco" : "ok"}">
+          <td>${esc(o.id)}</td><td>${esc(o.descricao || "")}</td>
+          <td>${!o.online ? "Fora do ar" : o.sinal_fraco ? "Sinal fraco" : "Online"}</td>
+          <td class="num">${o.online ? fmtDbm(o.rx_dbm) : "—"}</td><td class="num">${o.online ? fmtDbm(o.tx_dbm) : "—"}</td>
+          <td>${esc(o.tipo || "")}</td><td class="mono">${esc(o.mac || "")}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+    </div>`);
   }
 
   const ROTULO_LINK = { online: "Online", instavel: "Instável", sem_internet: "Sem internet", offline: "Porta sem sinal",

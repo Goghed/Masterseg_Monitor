@@ -130,7 +130,8 @@ def clientes(request):
     def linha(c):
         return {"url": reverse("cad_cliente", args=[c.pk]), "inativo": not c.ativo, "celulas": [
             {"t": c.chave, "forte": True},
-            {"t": c.nome, "tag": " · ".join(t for t, sim in [("GOLD", c.gold), ("Portaria remota", c.portaria_remota)] if sim)},
+            {"t": c.nome, "tags": [(t, classe) for t, classe, sim in [("GOLD", "etiqueta-gold", c.gold),
+                                                                     ("Portaria remota", "", c.portaria_remota)] if sim]},
             {"t": c.cidade or "—"},
             {"t": c.n_agentes, "num": True},
             {"t": c.n_equip, "num": True},

@@ -23,7 +23,7 @@ SECOES = [
     ("gateway", "Gateway", ["gateway"]),
     ("servidor", "Servidores", ["servidor"]),
     ("gravador", "Gravadores", ["gravador"]),
-    ("switch", "Switches", ["switch"]),
+    ("switch", "Switches e OLTs", ["switch", "olt"]),
     ("camera", "Câmeras", ["camera"]),
     ("seguranca", "Alarme e acesso", ["alarme", "acesso", "facial"]),
     ("comunicacao", "Comunicação", ["pabx", "interfone", "audio"]),

@@ -111,6 +111,7 @@ class Equipamento(models.Model):
         GRAVADOR = "gravador", "DVR / NVR"
         CAMERA = "camera", "Câmera"
         SWITCH = "switch", "Switch gerenciável"
+        OLT = "olt", "OLT (fibra óptica)"
         ALARME = "alarme", "Central de alarme"
         ACESSO = "acesso", "Controladora de acesso"
         FACIAL = "facial", "Leitor facial"
@@ -135,6 +136,7 @@ class Equipamento(models.Model):
         MIKROTIK = "mikrotik", "MikroTik (REST / API)"
         PABX_SIP = "pabx_sip", "Central telefônica SIP (CIP 850 e outras)"
         COMMBOX = "commbox_mio", "Commbox MIO (MIO-100 / 400 / 800)"
+        OLT_INTELBRAS = "intelbras_olt", "OLT Intelbras EPON (4840 E) via Telnet"
         GENERICO = "generico", "Genérico (ping e portas)"
 
     cliente = models.ForeignKey(Cliente, on_delete=models.CASCADE, related_name="equipamentos")
@@ -282,6 +284,9 @@ class Evento(models.Model):
         FALHA_GERAL = "falha_geral", "Queda geral no local"
         ALARME_DISPARO = "alarme_disparo", "Central de alarme disparou"
         ALARME_ESTADO = "alarme_estado", "Central armada / desarmada"
+        ONU_OFFLINE = "onu_offline", "ONU caiu"
+        PON_QUEDA = "pon_queda", "Várias ONUs caíram na mesma PON"
+        ONU_SINAL = "onu_sinal", "Sinal óptico fraco na ONU"
         OUTRO = "outro", "Outro"
 
     class Severidade(models.TextChoices):

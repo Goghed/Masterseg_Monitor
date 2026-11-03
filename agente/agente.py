@@ -30,7 +30,7 @@ from drivers import DRIVERS, escolher_driver  # noqa: E402
 from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.10"
+VERSAO = "1.0.11"
 log = logging.getLogger("agente")
 
 
@@ -137,7 +137,7 @@ class Agente:
         }
         # Responde na rede mas a porta do serviço (web/API) não abre: serviço travado.
         porta_servico = str(eq.get("porta_http") or 80)
-        if (teste["online"] and driver.nome not in ("generico", "mikrotik")
+        if (teste["online"] and driver.nome not in ("generico", "mikrotik", "intelbras_olt")
                 and teste["portas"].get(porta_servico) is False):
             resultado["servico_ok"] = False
 
