@@ -112,7 +112,7 @@ if ($exeOrigem) {
                "Copie a pasta inteira do pacote masterseg-agente-windows, não só o instalar.bat.")
     }
     $mesmaPasta = (Resolve-Path $Raiz).Path.TrimEnd("\") -ieq (Resolve-Path $Destino).Path.TrimEnd("\")
-    foreach ($item in @("agente.py", "verificacoes.py", "requirements.txt", "drivers")) {
+    foreach ($item in @("agente.py", "verificacoes.py", "receptor.py", "requirements.txt", "drivers")) {
         if (-not (Test-Path "$Raiz\$item")) { Falha "Não achei $item em $Raiz. Copie a pasta inteira do pacote." }
         # Rodando de dentro do próprio destino: os arquivos já estão no lugar.
         if (-not $mesmaPasta) { Copy-Item "$Raiz\$item" $Destino -Recurse -Force }
@@ -185,6 +185,17 @@ recarregar_config_segundos = 300
 
 # Só administradores e o SYSTEM leem o token.
 icacls "$Destino\agente.ini" /inheritance:r /grant:r "*S-1-5-32-544:F" "*S-1-5-18:F" | Out-Null
+
+# ------------------------------------------------------------------ firewall
+# Receptor de eventos (Alfasense e outros que avisam por HTTP) na porta 8780.
+Passo "Liberando a porta 8780 (receptor de eventos) no firewall"
+try {
+    Get-NetFirewallRule -DisplayName "MasterSeg Agente - receptor" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    New-NetFirewallRule -DisplayName "MasterSeg Agente - receptor" -Direction Inbound -Protocol TCP `
+        -LocalPort 8780 -Action Allow -Profile Any | Out-Null
+} catch {
+    Write-Host "Não consegui criar a regra do firewall: $($_.Exception.Message)" -ForegroundColor Yellow
+}
 
 # ------------------------------------------------------------------ teste
 Passo "Testando: um ciclo completo contra a plataforma"

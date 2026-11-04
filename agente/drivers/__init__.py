@@ -1,4 +1,5 @@
 """Registro de drivers e detecção automática."""
+from .alfasense import Alfasense
 from .commbox import CommboxMIO
 from .dahua import DahuaCGI
 from .generico import Generico
@@ -7,7 +8,7 @@ from .mikrotik import MikroTik
 from .olt_intelbras import IntelbrasOLT
 from .sip import PabxSIP
 
-DRIVERS = {d.nome: d for d in (HikvisionISAPI, DahuaCGI, MikroTik, PabxSIP, CommboxMIO, IntelbrasOLT, Generico)}
+DRIVERS = {d.nome: d for d in (HikvisionISAPI, DahuaCGI, MikroTik, PabxSIP, CommboxMIO, IntelbrasOLT, Alfasense, Generico)}
 
 # Ordem da detecção automática por fabricante cadastrado.
 ORDEM_DETECCAO = {
@@ -25,6 +26,8 @@ def escolher_driver(equip):
         return DRIVERS[nome]
     if MikroTik.reconhece(equip):
         return MikroTik  # MikroTik com usuário cadastrado: sempre pela API dele
+    if equip.get("fabricante") == "alfasense" or equip.get("categoria") == "perimetro":
+        return Alfasense
     if equip.get("fabricante") == "commbox":
         return CommboxMIO
     if equip.get("categoria") == "olt" and equip.get("fabricante") in ("intelbras", "outro", ""):

@@ -8,6 +8,7 @@ if %errorlevel% neq 0 (
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "Stop-ScheduledTask -TaskName 'MasterSeg Agente' -ErrorAction SilentlyContinue;" ^
   "Unregister-ScheduledTask -TaskName 'MasterSeg Agente' -Confirm:$false -ErrorAction SilentlyContinue;" ^
+  "Get-NetFirewallRule -DisplayName 'MasterSeg Agente - receptor' -ErrorAction SilentlyContinue | Remove-NetFirewallRule;" ^
   "Get-Process masterseg-agente, pythonw -ErrorAction SilentlyContinue | Where-Object { $_.Path -like 'C:\MasterSeg\Agente*' } | Stop-Process -Force;" ^
   "Start-Sleep 2; Remove-Item 'C:\MasterSeg\Agente' -Recurse -Force -ErrorAction SilentlyContinue;" ^
   "Write-Host 'Agente removido.' -ForegroundColor Green"

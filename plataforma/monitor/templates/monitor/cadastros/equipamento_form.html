@@ -40,6 +40,18 @@
       {% for rotulo, valor in estado %}<div><dt>{{ rotulo }}</dt><dd>{{ valor }}</dd></div>{% endfor %}
     </dl>
   </section>
+  {% if url_receptor %}
+  <section class="painel">
+    <div class="painel-cab"><h2>Disparos em tempo real</h2></div>
+    <p class="cad-nota">Na Alfasense, em <b>Configurações &gt; Dispositivos Externos</b>, crie uma linha para cada
+      alarme e zona com a URL abaixo, trocando <code>alarme</code>, <code>zona</code> e <code>nome</code>.
+      O agente recebe na porta 8780 e repassa na hora. Também serve a mesma URL já usada para o Digifort,
+      trocando só o endereço e a porta (ex.: <code>10.8.8.10:8601</code>) pelos do agente.</p>
+    <pre class="cad-ini" id="url-alfasense">{{ url_receptor }}?alarme=intrusion&amp;zona=01&amp;nome=ZONA-05
+{{ url_receptor }}?alarme=broken_fiber&amp;zona=01&amp;nome=ZONA-05</pre>
+    <button class="cad-botao" type="button" data-copiar="url-alfasense">Copiar</button>
+  </section>
+  {% endif %}
 </aside>
 {% endif %}{% endblock %}
 

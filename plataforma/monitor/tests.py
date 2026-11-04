@@ -345,3 +345,57 @@ class RelatorioTest(TestCase):
         staff = User.objects.create_user("s", password="x", is_staff=True)
         self.client.force_login(staff)
         self.assertContains(self.client.get(reverse("cad_clientes")), 'class="etiqueta etiqueta-gold">GOLD<')
+
+    def test_alfasense_disparos(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .models import Evento
+        from .servicos import processar_relatorio
+        cli = Cliente.objects.create(nome="Usina", chave="6000")
+        ag = Agente.objects.create(cliente=cli, ip_local="10.8.8.20")
+        cerca = Equipamento.objects.create(cliente=cli, agente=ag, nome="Fence Smart", categoria="perimetro",
+                                           fabricante="alfasense", ip="10.8.8.30")
+        url = "/api/agente/eventos/"
+        cab = {"HTTP_AUTHORIZATION": f"Token {ag.token}"}
+
+        def disparo(alarme, zona):
+            r = self.client.post(url, {"eventos": [{"equipamento_id": cerca.pk, "tipo": "perimetro", "alarme": alarme,
+                                                    "zona": zona, "nome_zona": "ZONA-05"}]},
+                                 content_type="application/json", **cab)
+            self.assertEqual(r.json()["registrados"], 1)
+
+        disparo("intrusion", "01")
+        disparo("intrusion", "01")  # repetição na janela: mesmo evento
+        disparo("broken_fiber", "02")
+        intrusao = Evento.objects.get(tipo=Evento.Tipo.PERIMETRO_INTRUSAO)
+        self.assertEqual((intrusao.ocorrencias, intrusao.severidade), (2, "critico"))
+        self.assertEqual(intrusao.titulo, "Intrusão no perímetro (intrusão): zona 01 (ZONA-05)")
+        self.assertTrue(Evento.objects.filter(tipo=Evento.Tipo.PERIMETRO_FIBRA, referencia="zona:02:fibra").exists())
+        cerca.refresh_from_db()
+        self.assertEqual(cerca.detalhes["perimetro"]["zonas"]["02"]["alarme"], "fibra rompida")
+        # Sem novo disparo por 30 min, a intrusão fecha no próximo relatório; a fibra continua aberta.
+        Evento.objects.update(ultima_ocorrencia=timezone.now() - timedelta(minutes=31))
+        processar_relatorio(ag, {"resultados": []})
+        intrusao.refresh_from_db()
+        self.assertIsNotNone(intrusao.resolvido_em)
+        self.assertIsNone(Evento.objects.get(tipo=Evento.Tipo.PERIMETRO_FIBRA).resolvido_em)
+        # O cadastro mostra a URL para colar na Alfasense, com o IP do PC do agente.
+        staff = User.objects.create_user("s", password="x", is_staff=True)
+        self.client.force_login(staff)
+        self.assertContains(self.client.get(reverse("cad_equipamento", args=[cerca.pk])),
+                            "http://10.8.8.20:8780/evento?alarme=intrusion&amp;zona=01")
+
+    def test_alfasense_formato_digifort(self):
+        from .models import Evento
+        from .servicos import registrar_evento_dispositivo
+        cli = Cliente.objects.create(nome="Usina 2", chave="6001")
+        cerca = Equipamento.objects.create(cliente=cli, nome="Fence", categoria="perimetro", ip="10.8.8.31")
+        registrar_evento_dispositivo(cerca, {"tipo": "perimetro", "alarme": "ALARME-ZONA5", "mensagem": "Alerta-Intrusao"})
+        registrar_evento_dispositivo(cerca, {"tipo": "perimetro", "alarme": "QUEBRAFIBRA-ZONA6",
+                                             "mensagem": "Alerta-Quebra-de-Fibra"})
+        self.assertEqual(Evento.objects.get(tipo=Evento.Tipo.PERIMETRO_INTRUSAO).titulo,
+                         "Intrusão no perímetro (intrusão): zona 05")
+        self.assertEqual(Evento.objects.get(tipo=Evento.Tipo.PERIMETRO_FIBRA).titulo,
+                         "Fibra rompida no perímetro: zona 06")

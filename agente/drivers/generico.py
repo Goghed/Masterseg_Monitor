@@ -10,3 +10,4 @@ class Generico(Driver):
 
     def coletar(self):
         return {}
+

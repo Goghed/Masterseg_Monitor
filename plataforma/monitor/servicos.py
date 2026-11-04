@@ -1,5 +1,6 @@
 """Regras de negócio: processar relatórios do agente e gerar eventos."""
 import logging
+import re
 from datetime import timedelta
 
 from django.conf import settings
@@ -428,11 +429,90 @@ def processar_relatorio(agente: Agente, dados: dict, ip_origem=None):
     Metrica.objects.bulk_create(metricas)
     MetricaLink.objects.bulk_create(metricas_link)
     _verificar_queda_geral(agente, agora)
+    _fechar_perimetro(agente, agora)
     return len(metricas)
 
 
+# Alarmes da Alfasense (e nomes parecidos) -> como aparecem na plataforma.
+ALARMES_PERIMETRO = {
+    "intrusion": "intrusão", "intrusao": "intrusão", "cut": "corte", "corte": "corte",
+    "climb": "escalada", "escalada": "escalada", "dig": "escavação", "escavacao": "escavação",
+    "saw": "serra", "serra": "serra", "step": "passo", "passo": "passo", "break": "quebra",
+    "broken_fiber": "fibra rompida", "fiber_break": "fibra rompida", "quebra_fibra": "fibra rompida",
+}
+JANELA_PERIMETRO_MIN = 10        # disparos repetidos na mesma zona somam no mesmo evento
+FECHAR_INTRUSAO_MIN = 30         # intrusão sem novo disparo nesse tempo fecha sozinha
+FECHAR_FIBRA_H = 6               # fibra rompida sem novo aviso nesse tempo fecha sozinha
+
+
+def registrar_perimetro(eq, ev, agora=None):
+    """Disparo de cerca (Alfasense): um evento por zona e tipo; repetições dentro da
+    janela somam ocorrências. O card guarda o último disparo de cada zona."""
+    agora = agora or timezone.now()
+    bruto = (ev.get("alarme") or "").strip()
+    chave = bruto.lower().replace("-", "_")
+    # Formato Digifort: "ALARME-ZONA5" / "QUEBRAFIBRA-ZONA5", com a mensagem "Alerta-Quebra-de-Fibra".
+    texto = f"{bruto} {ev.get('mensagem') or ''}".lower()
+    if chave in ALARMES_PERIMETRO:
+        rotulo = ALARMES_PERIMETRO[chave]
+    elif any(p in texto for p in ("fib", "quebra", "broken")):
+        rotulo = "fibra rompida"
+    elif any(p in texto for p in ("intrus", "alarme", "alarm")):
+        rotulo = "intrusão"
+    else:
+        rotulo = bruto.lower() or "disparo"
+    fibra = rotulo == "fibra rompida"
+    tipo = Evento.Tipo.PERIMETRO_FIBRA if fibra else Evento.Tipo.PERIMETRO_INTRUSAO
+    zona = (ev.get("zona") or "").strip()
+    if not zona:
+        m = re.search(r"zona[\s_-]*(\d+)", texto)
+        zona = m.group(1).zfill(2) if m else ""
+    nome_zona = (ev.get("nome_zona") or "").strip()
+    onde = f"zona {zona}" if zona else "zona não informada"
+    if nome_zona:
+        onde += f" ({nome_zona})"
+    ref = f"zona:{zona}:{'fibra' if fibra else 'intrusao'}"
+
+    aberto = (Evento.objects.filter(equipamento=eq, tipo=tipo, referencia=ref, resolvido_em__isnull=True,
+                                    ultima_ocorrencia__gte=agora - timedelta(minutes=JANELA_PERIMETRO_MIN))
+              .first())
+    if aberto:
+        aberto.ocorrencias += 1
+        aberto.ultima_ocorrencia = agora
+        aberto.detalhe = (f"{aberto.ocorrencias} disparos de {rotulo} desde "
+                          f"{timezone.localtime(aberto.criado_em):%H:%M}; último às {timezone.localtime(agora):%H:%M}.")
+        aberto.save(update_fields=["ocorrencias", "ultima_ocorrencia", "detalhe"])
+    else:
+        criar_evento(cliente=eq.cliente, equipamento=eq, tipo=tipo, origem="dispositivo",
+                     severidade=Evento.Severidade.CRITICO, referencia=ref, criado_em=agora,
+                     titulo=(f"Fibra rompida no perímetro: {onde}" if fibra
+                             else f"Intrusão no perímetro ({rotulo}): {onde}")[:200],
+                     detalhe=" ".join(filter(None, [f"Equipamento {eq.nome}.",
+                                                    ev.get("mensagem") and f"Mensagem: {ev['mensagem']}."])))
+
+    det = dict(eq.detalhes or {})
+    per = dict(det.get("perimetro") or {})
+    zonas = dict(per.get("zonas") or {})
+    zonas[zona or "?"] = {"nome": nome_zona or (zonas.get(zona or "?") or {}).get("nome", ""),
+                          "alarme": rotulo, "quando": agora.isoformat()}
+    ultimos = [{"zona": zona, "nome": nome_zona, "alarme": rotulo, "quando": agora.isoformat()}]
+    per.update(zonas=zonas, ultimos=(ultimos + list(per.get("ultimos") or []))[:15])
+    det["perimetro"] = per
+    Equipamento.objects.filter(pk=eq.pk).update(detalhes=det)
+    eq.detalhes = det
+
+
+def _fechar_perimetro(agente, agora):
+    for tipo, limite in ((Evento.Tipo.PERIMETRO_INTRUSAO, timedelta(minutes=FECHAR_INTRUSAO_MIN)),
+                         (Evento.Tipo.PERIMETRO_FIBRA, timedelta(hours=FECHAR_FIBRA_H))):
+        Evento.objects.filter(cliente=agente.cliente, tipo=tipo, resolvido_em__isnull=True,
+                              ultima_ocorrencia__lt=agora - limite).update(resolvido_em=agora)
+
+
 def registrar_evento_dispositivo(eq, ev, agora=None):
-    """Evento empurrado pelo próprio equipamento (alertStream, eventManager)."""
+    """Evento empurrado pelo próprio equipamento (alertStream, eventManager, Alfasense)."""
+    if ev.get("tipo") == "perimetro" or eq.categoria == Equipamento.Categoria.PERIMETRO:
+        return registrar_perimetro(eq, ev, agora)
     mapa = {
         "videoloss": Evento.Tipo.VIDEO_PERDIDO, "VideoLoss": Evento.Tipo.VIDEO_PERDIDO,
         "hdError": Evento.Tipo.HDD_ERRO, "StorageFailure": Evento.Tipo.HDD_ERRO,

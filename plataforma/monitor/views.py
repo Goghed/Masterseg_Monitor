@@ -25,7 +25,7 @@ SECOES = [
     ("gravador", "Gravadores", ["gravador"]),
     ("switch", "Switches e OLTs", ["switch", "olt"]),
     ("camera", "Câmeras", ["camera"]),
-    ("seguranca", "Alarme e acesso", ["alarme", "acesso", "facial"]),
+    ("seguranca", "Alarme e acesso", ["perimetro", "alarme", "acesso", "facial"]),
     ("comunicacao", "Comunicação", ["pabx", "interfone", "audio"]),
     ("automacao", "Automação", ["automacao"]),
     ("outro", "Outros equipamentos", ["outro"]),

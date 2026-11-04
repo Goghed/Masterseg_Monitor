@@ -115,6 +115,7 @@ class Equipamento(models.Model):
         ALARME = "alarme", "Central de alarme"
         ACESSO = "acesso", "Controladora de acesso"
         FACIAL = "facial", "Leitor facial"
+        PERIMETRO = "perimetro", "Defesa perimetral (cerca / fibra)"
         INTERFONE = "interfone", "Interfone / porteiro"
         PABX = "pabx", "Central telefônica (PABX)"
         AUDIO = "audio", "Corneta / caixa de som IP"
@@ -127,6 +128,7 @@ class Equipamento(models.Model):
         INTELBRAS = "intelbras", "Intelbras"
         MIKROTIK = "mikrotik", "MikroTik"
         COMMBOX = "commbox", "Commbox"
+        ALFASENSE = "alfasense", "A\\SENSE (Alfasense)"
         OUTRO = "outro", "Outro"
 
     class Driver(models.TextChoices):
@@ -137,6 +139,7 @@ class Equipamento(models.Model):
         PABX_SIP = "pabx_sip", "Central telefônica SIP (CIP 850 e outras)"
         COMMBOX = "commbox_mio", "Commbox MIO (MIO-100 / 400 / 800)"
         OLT_INTELBRAS = "intelbras_olt", "OLT Intelbras EPON (4840 E) via Telnet"
+        ALFASENSE = "alfasense", "Alfasense (disparos por HTTP no agente)"
         GENERICO = "generico", "Genérico (ping e portas)"
 
     cliente = models.ForeignKey(Cliente, on_delete=models.CASCADE, related_name="equipamentos")
@@ -285,6 +288,8 @@ class Evento(models.Model):
         ALARME_DISPARO = "alarme_disparo", "Central de alarme disparou"
         ALARME_ESTADO = "alarme_estado", "Central armada / desarmada"
         ONU_OFFLINE = "onu_offline", "ONU caiu"
+        PERIMETRO_INTRUSAO = "perimetro_intrusao", "Intrusão no perímetro"
+        PERIMETRO_FIBRA = "perimetro_fibra", "Fibra do perímetro rompida"
         PON_QUEDA = "pon_queda", "Várias ONUs caíram na mesma PON"
         ONU_SINAL = "onu_sinal", "Sinal óptico fraco na ONU"
         OUTRO = "outro", "Outro"

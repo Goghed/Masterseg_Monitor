@@ -449,6 +449,7 @@
     }
     const disparando = det.alarme ? blocoAlarme(det.alarme, extras) : false;
     if (det.olt) blocoOlt(det.olt, extras);
+    const cercaRecente = det.perimetro ? blocoPerimetro(det.perimetro, extras) : false;
     (det.hdds || []).forEach((h) => {
       const ok = (h.status || "ok") === "ok";
       const usado = h.capacidade_gb && h.livre_gb != null ? 100 * (1 - h.livre_gb / h.capacidade_gb) : null;
@@ -457,7 +458,7 @@
         ${usado != null ? `<div class="hd-trilho"><i style="width:${usado.toFixed(0)}%"></i></div>` : ""}</div>`);
     });
 
-    return `<article class="ficha" data-st="${e.status}"${e.incidente && e.incidente.chamar_tecnico ? ' data-tecnico="true"' : ""}${disparando ? ' data-alarme="disparando"' : ""}>
+    return `<article class="ficha" data-st="${e.status}"${e.incidente && e.incidente.chamar_tecnico ? ' data-tecnico="true"' : ""}${disparando || cercaRecente ? ' data-alarme="disparando"' : ""}>
       <div>
         <p class="f-nome"><i class="st st-${e.status}"></i>${esc(e.nome)}${STAFF ? `<a class="f-editar" href="/cadastros/equipamentos/${e.id}/">Editar</a>` : ""}</p>
         <p class="f-modelo">${esc([e.fabricante === "Outro" ? "" : e.fabricante, e.modelo].filter(Boolean).join(" "))}${e.critico ? ", marcado como crítico" : ""}</p>
@@ -500,6 +501,23 @@
         ${fora.length ? `<ul class="al-zonas">${fora.slice(0, 12).map((z) => `<li data-estado="${esc(z.estado)}">${esc(nomeZona(z))}: ${ROTULO_ZONA[z.estado] || esc(z.estado)}</li>`).join("")}${fora.length > 12 ? `<li>e mais ${fora.length - 12}</li>` : ""}</ul>` : ""}` : ""}
     </div>`);
     return disparando;
+  }
+
+  // Defesa perimetral: último disparo de cada zona; zona com disparo nos últimos 10 min em destaque.
+  function blocoPerimetro(per, extras) {
+    const recente = (q) => q && Date.now() - new Date(q) < 10 * 60 * 1000;
+    const zonas = Object.entries(per.zonas || {}).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+    const algumaRecente = zonas.some(([, z]) => recente(z.quando));
+    extras.push(`<div class="perimetro">
+      ${algumaRecente ? `<p class="al-disparo">Disparo na cerca: ${zonas.filter(([, z]) => recente(z.quando))
+        .map(([id, z]) => `zona ${esc(id)}${z.nome ? ` ${esc(z.nome)}` : ""} (${esc(z.alarme)})`).join(", ")}</p>` : ""}
+      <h3>Zonas da cerca</h3>
+      ${zonas.length ? `<ul class="al-particoes">${zonas.map(([id, z]) => `<li data-estado="${recente(z.quando) ? "disparando" : "desarmada"}">
+        <span>Zona ${esc(id)}${z.nome ? ` · ${esc(z.nome)}` : ""}</span><b>${recente(z.quando) ? esc(z.alarme) : "Sem disparo recente"}</b>
+        <span>Último: ${esc(z.alarme)} ${ha(z.quando)}</span></li>`).join("")}</ul>`
+        : `<p class="cad-nota">Nenhum disparo recebido ainda. Configure a Alfasense para chamar o agente (veja em Editar).</p>`}
+    </div>`);
+    return algumaRecente;
   }
 
   // OLT: portas PON e cada ONU com a potência óptica (fora do ar e sinal fraco primeiro).

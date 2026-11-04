@@ -47,6 +47,10 @@ PADRAO_POR_TIPO = {
     Evento.Tipo.ONU_OFFLINE: (D.AGUARDAR, 3, "ONU isolada sem sinal: costuma ser energia desligada no ponto; acompanhar."),
     Evento.Tipo.ONU_SINAL: (D.AGUARDAR, 4,
                             "Sinal óptico perto do limite: programar limpeza de conectores ou revisão da fibra."),
+    Evento.Tipo.PERIMETRO_INTRUSAO: (D.AVISAR_CLIENTE, 1,
+                                     "Disparo na cerca: conferir as câmeras da zona e acionar o responsável do local."),
+    Evento.Tipo.PERIMETRO_FIBRA: (D.CHAMAR_TECNICO, 1,
+                                  "Fibra do perímetro rompida: a zona fica sem proteção até o reparo."),
     Evento.Tipo.ALARME_DISPARO: (D.AVISAR_CLIENTE, 1,
                                  "Disparo de alarme: conferir as câmeras da área e contatar o cliente ou responsável."),
 }

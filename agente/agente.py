@@ -28,9 +28,10 @@ import requests
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from drivers import DRIVERS, escolher_driver  # noqa: E402
 from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
+from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.11"
+VERSAO = "1.0.12"
 log = logging.getLogger("agente")
 
 
@@ -276,6 +277,9 @@ def testar_equipamento(args):
                 print(json.dumps(dados, indent=2, ensure_ascii=False))
         except ErroDriver as exc:
             print(f"{etapa} falhou: {exc}")
+    if args.descobrir and hasattr(driver, "descobrir"):
+        print("Descoberta da pagina web:")
+        print(json.dumps(driver.descobrir(), indent=2, ensure_ascii=False))
 
 
 def pasta_do_agente():
@@ -297,6 +301,8 @@ def main():
     p.add_argument("--testar", metavar="IP", help="testa um equipamento sem a plataforma")
     p.add_argument("--driver", default="auto", choices=["auto", *DRIVERS])
     p.add_argument("--fabricante", default="")
+    p.add_argument("--descobrir", action="store_true",
+                   help="lista o que a pagina web do equipamento consulta (ex.: Alfasense)")
     p.add_argument("--categoria", default="gravador", help="ex.: alarme, para ler partições e zonas")
     p.add_argument("--usuario", default="")
     p.add_argument("--senha", default="")
@@ -342,6 +348,8 @@ def main():
                   "Cadastre na plataforma e o agente começa a testar sozinho.")
         return
 
+    if cfg.getboolean("receptor", "ativo", fallback=True):
+        Receptor(agente, cfg.getint("receptor", "porta", fallback=PORTA_PADRAO)).iniciar()
     signal.signal(signal.SIGTERM, lambda *_: agente.parar.set())
     try:
         agente.rodar()

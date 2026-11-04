@@ -291,6 +291,7 @@ ARQUIVOS_PACOTE = [
     ("windows/LEIA-ME.txt", "LEIA-ME.txt"),
     ("agente.py", "agente.py"),
     ("verificacoes.py", "verificacoes.py"),
+    ("receptor.py", "receptor.py"),
     ("requirements.txt", "requirements.txt"),
 ]
 TEXTO_WINDOWS = {".bat", ".ps1", ".txt", ".ini"}
@@ -425,6 +426,10 @@ def equipamento_form(request, pk=None):
                 "interfaces_roteador": (obj.detalhes or {}).get("interfaces") or [] if obj else [],
                 "voltar": _url_equipamentos(cliente.pk) if cliente else reverse("cad_clientes"),
                 "rotulo_voltar": f"Voltar para {cliente.nome}" if cliente else ""}
+    if obj and (obj.categoria == Equipamento.Categoria.PERIMETRO or obj.fabricante == "alfasense"):
+        agente = obj.agente or obj.cliente.agentes.order_by("pk").first()
+        ip = agente.ip_local if agente and agente.ip_local else "IP-DO-PC-DO-AGENTE"
+        contexto["url_receptor"] = f"http://{ip}:8780/evento"
     if obj:
         contexto["excluir_url"] = reverse("cad_equipamento_excluir", args=[obj.pk])
         contexto["estado"] = [
