@@ -320,6 +320,7 @@ def api_cliente(request, chave):
             "latencia_ms": e.latencia_ms, "perda_pct": e.perda_pct,
             "firmware": e.firmware, "serial": e.serial, "mac": e.mac,
             "critico": e.critico, "depende_de": e.depende_de.nome if e.depende_de else None,
+            "canais_em_uso": e.canais_em_uso,
             "detalhes": detalhes,
             "incidente": incidente_json(incidentes.get(e.pk)),
             "sparkline": linhas.get(e.pk, [])[-60:],

@@ -399,3 +399,30 @@ class RelatorioTest(TestCase):
                          "Intrusão no perímetro (intrusão): zona 05")
         self.assertEqual(Evento.objects.get(tipo=Evento.Tipo.PERIMETRO_FIBRA).titulo,
                          "Fibra rompida no perímetro: zona 06")
+
+    def test_alfasense_leitura_de_status(self):
+        from .models import Evento
+        from .servicos import processar_relatorio
+        cli = Cliente.objects.create(nome="Usina 3", chave="6002")
+        ag = Agente.objects.create(cliente=cli)
+        cerca = Equipamento.objects.create(cliente=cli, nome="Fence", categoria="perimetro", ip="10.8.8.21",
+                                           canais_em_uso=4)
+
+        def leitura(fibra_ok=True, sinal_baixo=False):
+            processar_relatorio(ag, {"resultados": [{"id": cerca.pk, "online": True, "latencia_ms": 1.0, "perda_pct": 0,
+                                                     "detalhes": {"cerca_status": {"1": {
+                                                         "nome": "ZONA-01", "fibra_ok": fibra_ok, "laser_ok": True,
+                                                         "sinal_dbm": -12.1, "sinal_baixo": sinal_baixo}}}}]})
+
+        leitura()
+        leitura(fibra_ok=False, sinal_baixo=True)
+        self.assertEqual(sorted(Evento.objects.values_list("titulo", flat=True)),
+                         ["Perímetro: fibra com falha na zona 1 (ZONA-01)",
+                          "Perímetro: sinal da fibra caiu na zona 1 (ZONA-01)"])
+        leitura()
+        self.assertFalse(Evento.objects.filter(resolvido_em__isnull=True).exists())
+        staff = User.objects.create_user("s", password="x", is_staff=True)
+        self.client.force_login(staff)
+        item = self.client.get(f"/api/cliente/{cli.chave}/").json()["secoes"][0]["itens"][0]
+        self.assertEqual(item["canais_em_uso"], 4)
+        self.assertContains(self.client.get(reverse("cad_equipamento", args=[cerca.pk])), "Zonas da cerca")

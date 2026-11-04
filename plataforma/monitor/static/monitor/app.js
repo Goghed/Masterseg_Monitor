@@ -449,7 +449,8 @@
     }
     const disparando = det.alarme ? blocoAlarme(det.alarme, extras) : false;
     if (det.olt) blocoOlt(det.olt, extras);
-    const cercaRecente = det.perimetro ? blocoPerimetro(det.perimetro, extras) : false;
+    const cercaRecente = det.perimetro || det.cerca_status || e.categoria === "perimetro"
+      ? blocoPerimetro(det.perimetro || {}, det.cerca_status, extras, e.canais_em_uso || 4) : false;
     (det.hdds || []).forEach((h) => {
       const ok = (h.status || "ok") === "ok";
       const usado = h.capacidade_gb && h.livre_gb != null ? 100 * (1 - h.livre_gb / h.capacidade_gb) : null;
@@ -503,21 +504,59 @@
     return disparando;
   }
 
-  // Defesa perimetral: último disparo de cada zona; zona com disparo nos últimos 10 min em destaque.
-  function blocoPerimetro(per, extras) {
-    const recente = (q) => q && Date.now() - new Date(q) < 10 * 60 * 1000;
-    const zonas = Object.entries(per.zonas || {}).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
-    const algumaRecente = zonas.some(([, z]) => recente(z.quando));
+  // Defesa perimetral: um quadrado por zona, como os canais do DVR.
+  //   vermelho piscando = disparo nos últimos minutos; vermelho = fibra rompida / falha;
+  //   amarelo = sinal ou laser fora do normal; verde = normal.
+  // per.zonas vem dos disparos; per_status (cerca_status) vem da leitura da tela de Status.
+  const PERIMETRO_DISPARO_MIN = 5;
+  const PERIMETRO_FIBRA_H = 6;
+  function blocoPerimetro(per, status, extras, nZonas) {
+    const recente = (q, ms) => q && Date.now() - new Date(q) < ms;
+    const chave = (z) => String(parseInt(z, 10) || z);
+    const disparos = {};
+    Object.entries(per.zonas || {}).forEach(([id, z]) => { disparos[chave(id)] = z; });
+    const leituras = {};
+    Object.entries(status || {}).forEach(([id, z]) => { leituras[chave(id)] = z; });
+    const ids = new Set(Array.from({ length: nZonas }, (_, i) => String(i + 1)));
+    Object.keys(disparos).forEach((k) => ids.add(k));
+    Object.keys(leituras).forEach((k) => ids.add(k));
+    const zonas = [...ids].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((id) => {
+      const d = disparos[id] || {}, l = leituras[id] || {};
+      const fibraDisparo = d.alarme === "fibra rompida" && recente(d.quando, PERIMETRO_FIBRA_H * 3600e3);
+      let estado = "ok", texto = "Normal";
+      if (d.alarme && d.alarme !== "fibra rompida" && recente(d.quando, PERIMETRO_DISPARO_MIN * 60e3)) {
+        estado = "disparo"; texto = `Disparo: ${d.alarme}`;
+      } else if (l.fibra_ok === false || (fibraDisparo && l.fibra_ok !== true)) {
+        estado = "falha"; texto = "Fibra rompida ou com falha";
+      } else if (l.laser_ok === false) {
+        estado = "falha"; texto = "Laser com falha";
+      } else if (l.sinal_baixo) {
+        estado = "atencao"; texto = "Sinal abaixo do normal";
+      }
+      return { id, d, l, estado, texto, nome: l.nome || d.nome || "" };
+    });
+    const disparando = zonas.filter((z) => z.estado === "disparo");
+    const titulo = (z) => [`Zona ${z.id}${z.nome ? ` ${z.nome}` : ""}: ${z.texto}`,
+      z.l.sinal_dbm != null ? `Sinal ${fmtDbm(z.l.sinal_dbm)}` : "",
+      z.l.potencia_laser_dbm != null ? `Laser ${fmtDbm(z.l.potencia_laser_dbm)}` : "",
+      z.d.quando ? `Último disparo: ${z.d.alarme} ${ha(z.d.quando)}` : "Nenhum disparo recebido"].filter(Boolean).join("\n");
+    const comLeitura = zonas.filter((z) => z.l.sinal_dbm != null || z.l.fibra_ok != null);
     extras.push(`<div class="perimetro">
-      ${algumaRecente ? `<p class="al-disparo">Disparo na cerca: ${zonas.filter(([, z]) => recente(z.quando))
-        .map(([id, z]) => `zona ${esc(id)}${z.nome ? ` ${esc(z.nome)}` : ""} (${esc(z.alarme)})`).join(", ")}</p>` : ""}
-      <h3>Zonas da cerca</h3>
-      ${zonas.length ? `<ul class="al-particoes">${zonas.map(([id, z]) => `<li data-estado="${recente(z.quando) ? "disparando" : "desarmada"}">
-        <span>Zona ${esc(id)}${z.nome ? ` · ${esc(z.nome)}` : ""}</span><b>${recente(z.quando) ? esc(z.alarme) : "Sem disparo recente"}</b>
-        <span>Último: ${esc(z.alarme)} ${ha(z.quando)}</span></li>`).join("")}</ul>`
-        : `<p class="cad-nota">Nenhum disparo recebido ainda. Configure a Alfasense para chamar o agente (veja em Editar).</p>`}
+      ${disparando.length ? `<p class="al-disparo">Disparo na cerca: ${disparando
+        .map((z) => `zona ${esc(z.id)}${z.nome ? ` ${esc(z.nome)}` : ""} (${esc(z.d.alarme)})`).join(", ")}</p>` : ""}
+      <h3>Zonas: ${zonas.filter((z) => z.estado === "ok").length} de ${zonas.length} normais</h3>
+      <div class="cerca-zonas">${zonas.map((z) => `<i data-estado="${z.estado}" title="${esc(titulo(z))}">${esc(z.id)}</i>`).join("")}</div>
+      ${comLeitura.length ? `<div class="olt-tabela"><table><thead><tr><th>Zona</th><th>Sinal</th><th>Máx / mín / var.</th>
+        <th>Laser</th><th>Fibra</th><th>Laser</th></tr></thead><tbody>${comLeitura.map((z) => `<tr data-estado="${z.estado === "ok" ? "ok" : z.estado === "atencao" ? "fraco" : "fora"}">
+          <td>${esc(z.id)}${z.nome ? ` · ${esc(z.nome)}` : ""}</td><td class="num">${fmtDbm(z.l.sinal_dbm)}</td>
+          <td class="num">${[z.l.sinal_max_dbm, z.l.sinal_min_dbm].map((v) => (v == null ? "—" : v.toFixed(1))).join(" / ")}${z.l.sinal_var != null ? ` / ${z.l.sinal_var.toFixed(1)}` : ""}</td>
+          <td class="num">${fmtDbm(z.l.potencia_laser_dbm)}</td>
+          <td>${z.l.fibra_ok == null ? "—" : z.l.fibra_ok ? "OK" : "Falha"}</td><td>${z.l.laser_ok == null ? "—" : z.l.laser_ok ? "OK" : "Falha"}</td></tr>`).join("")}
+        </tbody></table></div>`
+        : `<p class="cad-nota">${Object.keys(disparos).length ? "" : "Nenhum disparo recebido ainda. "}A leitura do sinal da fibra e do laser
+          em tempo real entra quando o driver ler a tela de Status da Alfasense.</p>`}
     </div>`);
-    return algumaRecente;
+    return disparando.length > 0;
   }
 
   // OLT: portas PON e cada ONU com a potência óptica (fora do ar e sinal fraco primeiro).

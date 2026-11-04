@@ -83,6 +83,9 @@ class EquipamentoForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.lote = []
         self.copiar_de = copiar_de
+        if self.instance.categoria == Equipamento.Categoria.PERIMETRO and "canais_em_uso" in self.fields:
+            self.fields["canais_em_uso"].label = "Zonas da cerca"
+            self.fields["canais_em_uso"].help_text = "Quantas zonas mostrar no card (vazio = 4)."
         if copiar_de and "senha" in self.fields:
             self.fields["senha"].help_text = "Em branco: usa a mesma senha do equipamento copiado."
         if "cliente" in self.fields:

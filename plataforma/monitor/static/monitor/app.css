@@ -711,3 +711,13 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .olt-tabela td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .olt-tabela tr[data-estado="fora"] td { color: var(--offline); }
 .olt-tabela tr[data-estado="fraco"] td:nth-child(3), .olt-tabela tr[data-estado="fraco"] td:nth-child(4) { color: var(--degradado); font-weight: 600; }
+
+/* ---------------------------------------------------------------- zonas da cerca (Alfasense) */
+.perimetro { display: grid; gap: 10px; }
+.cerca-zonas { display: flex; flex-wrap: wrap; gap: 6px; }
+.cerca-zonas i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 6px; font-style: normal;
+  font-weight: 700; font-size: 15px; color: #0b2a1c; background: var(--online); cursor: default; }
+.cerca-zonas i[data-estado="atencao"] { background: var(--degradado); color: #3a2a00; }
+.cerca-zonas i[data-estado="falha"] { background: var(--offline); color: #fff; }
+.cerca-zonas i[data-estado="disparo"] { background: var(--offline); color: #fff; animation: piscar 0.8s steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) { .cerca-zonas i[data-estado="disparo"] { animation: none; outline: 3px solid #fff; } }

@@ -253,6 +253,8 @@ def _comparar_detalhes(eq, antigos, novos, agora):
 
     if isinstance(novos.get("alarme"), dict):
         _comparar_alarme(eq, antigos.get("alarme") or {}, novos["alarme"], agora)
+    if isinstance(novos.get("cerca_status"), dict) and isinstance(antigos.get("cerca_status"), dict):
+        _comparar_cerca(eq, antigos["cerca_status"], novos["cerca_status"], agora)
     if isinstance(novos.get("olt"), dict) and isinstance(antigos.get("olt"), dict):
         _comparar_olt(eq, antigos["olt"], novos["olt"], agora)
 
@@ -500,6 +502,30 @@ def registrar_perimetro(eq, ev, agora=None):
     det["perimetro"] = per
     Equipamento.objects.filter(pk=eq.pk).update(detalhes=det)
     eq.detalhes = det
+
+
+def _comparar_cerca(eq, antigo, novo, agora):
+    """Leitura da tela de Status: fibra/laser com falha e sinal abaixo do normal, por zona."""
+    for zona, z in novo.items():
+        ant = antigo.get(zona) or {}
+        nome = f"zona {zona}" + (f" ({z['nome']})" if z.get("nome") else "")
+        for campo, tipo, texto in (("fibra_ok", Evento.Tipo.PERIMETRO_FIBRA, "fibra com falha"),
+                                   ("laser_ok", Evento.Tipo.PERIMETRO_FIBRA, "laser com falha")):
+            ref = f"zona:{zona}:{campo}"
+            if z.get(campo) is False and ant.get(campo) is not False:
+                criar_evento(cliente=eq.cliente, equipamento=eq, tipo=tipo, severidade=Evento.Severidade.CRITICO,
+                             referencia=ref, criado_em=agora, titulo=f"Perímetro: {texto} na {nome}"[:200],
+                             detalhe=f"Leitura da Alfasense {eq.nome}.")
+            elif z.get(campo) is True and ant.get(campo) is False:
+                Evento.objects.filter(equipamento=eq, referencia=ref, resolvido_em__isnull=True).update(resolvido_em=agora)
+        ref = f"zona:{zona}:sinal"
+        if z.get("sinal_baixo") and not ant.get("sinal_baixo"):
+            criar_evento(cliente=eq.cliente, equipamento=eq, tipo=Evento.Tipo.PERIMETRO_FIBRA,
+                         severidade=Evento.Severidade.AVISO, referencia=ref, criado_em=agora,
+                         titulo=f"Perímetro: sinal da fibra caiu na {nome}"[:200],
+                         detalhe=f"Sinal em {z.get('sinal_dbm')} dBm.")
+        elif ant.get("sinal_baixo") and z.get("sinal_baixo") is False:
+            Evento.objects.filter(equipamento=eq, referencia=ref, resolvido_em__isnull=True).update(resolvido_em=agora)
 
 
 def _fechar_perimetro(agente, agora):
