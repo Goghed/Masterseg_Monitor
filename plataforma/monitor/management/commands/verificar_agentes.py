@@ -1,11 +1,6 @@
-from datetime import timedelta
-
-from django.conf import settings
 from django.core.management.base import BaseCommand
-from django.utils import timezone
 
-from monitor.models import Metrica, MetricaLink
-from monitor.servicos import verificar_agentes
+from monitor.servicos import limpar_metricas_antigas, verificar_agentes
 
 
 class Command(BaseCommand):
@@ -13,8 +8,6 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         verificar_agentes()
-        limite = timezone.now() - timedelta(days=settings.MONITOR["RETENCAO_METRICAS_DIAS"])
-        apagadas, _ = Metrica.objects.filter(ts__lt=limite).delete()
-        apagadas += MetricaLink.objects.filter(ts__lt=limite).delete()[0]
+        apagadas = limpar_metricas_antigas(forcar=True)
         if apagadas:
             self.stdout.write(f"{apagadas} métricas antigas removidas")

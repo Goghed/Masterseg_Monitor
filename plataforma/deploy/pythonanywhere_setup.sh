@@ -24,6 +24,7 @@ if [ ! -d "$VENV" ]; then
   "$PY" -m venv "$VENV"
 fi
 echo "==> Instalando dependências"
+export PIP_NO_CACHE_DIR=1  # o cache do pip ocupa a cota de 512 MB do plano gratuito
 "$VENV/bin/pip" install -q --upgrade pip
 "$VENV/bin/pip" install -q "django>=5.1,<6" "cryptography>=42" "requests>=2.31"
 

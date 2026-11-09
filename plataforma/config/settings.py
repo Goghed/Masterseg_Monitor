@@ -139,8 +139,9 @@ MONITOR = {
     "PERDA_DEGRADADA_PCT": float(env("MONITOR_PERDA_DEGRADADA_PCT", "20")),
     # Quantos intervalos sem notícia até considerar o agente offline.
     "AGENTE_TOLERANCIA_INTERVALOS": int(env("MONITOR_AGENTE_TOLERANCIA", "4")),
-    # Dias de histórico de métricas mantidos.
-    "RETENCAO_METRICAS_DIAS": int(env("MONITOR_RETENCAO_DIAS", "30")),
+    # Dias de histórico de métricas mantidos (os gráficos usam as últimas 24 h; o disco
+    # do PythonAnywhere gratuito é de 512 MB).
+    "RETENCAO_METRICAS_DIAS": int(env("MONITOR_RETENCAO_DIAS", "3")),
     # Equipamento que cai de novo até X min depois de voltar reabre o mesmo incidente.
     "JANELA_REABERTURA_MIN": int(env("MONITOR_JANELA_REABERTURA_MIN", "30")),
     # A partir de quantas falhas no mesmo incidente ele é tratado como intermitente.

@@ -13,6 +13,9 @@ from .models import Agente, Equipamento, Evento, LinkWAN, Metrica, MetricaLink, 
 
 log = logging.getLogger("monitor")
 
+# Intervalo mínimo entre duas métricas gravadas do mesmo equipamento sem mudança de estado.
+METRICA_INTERVALO_S = 110
+
 
 def _status_a_partir(resultado):
     if not resultado.get("online"):
@@ -387,7 +390,32 @@ def processar_relatorio(agente: Agente, dados: dict, ip_origem=None):
     demora, e o agente não pode aparecer como "sem contato" por isso."""
     agora = timezone.now()
     _registrar_contato(agente, dados, ip_origem, agora)
-    return _processar_resultados(agente, dados, agora)
+    processados = _processar_resultados(agente, dados, agora)
+    limpar_metricas_antigas(agora)
+    return processados
+
+
+_ultima_limpeza = None
+
+
+def limpar_metricas_antigas(agora=None, forcar=False, lote=5000):
+    """Apaga o histórico além da retenção, aos poucos (a cada 10 min, em lotes), para
+    não depender de tarefa agendada e não travar o banco."""
+    global _ultima_limpeza
+    agora = agora or timezone.now()
+    if not forcar and _ultima_limpeza and agora - _ultima_limpeza < timedelta(minutes=10):
+        return 0
+    _ultima_limpeza = agora
+    limite = agora - timedelta(days=settings.MONITOR["RETENCAO_METRICAS_DIAS"])
+    apagadas = 0
+    for modelo in (Metrica, MetricaLink):
+        while True:
+            ids = list(modelo.objects.filter(ts__lt=limite).values_list("pk", flat=True)[:lote])
+            if ids:
+                apagadas += modelo.objects.filter(pk__in=ids).delete()[0]
+            if len(ids) < lote or not forcar:
+                break
+    return apagadas
 
 
 @transaction.atomic
@@ -398,6 +426,14 @@ def _processar_resultados(agente, dados, agora):
         .select_related("cliente").filter(pk__in=ids, cliente=agente.cliente)
     }
     metricas, metricas_link = [], []
+    # Histórico enxuto: uma métrica por equipamento (e por link) a cada METRICA_INTERVALO_S,
+    # ou na hora em que o estado muda. O disco do PythonAnywhere gratuito é de 512 MB.
+    desde = agora - timedelta(seconds=METRICA_INTERVALO_S)
+    recentes = dict(Metrica.objects.filter(equipamento_id__in=list(equipamentos), ts__gt=desde)
+                    .order_by("ts").values_list("equipamento_id", "online"))
+    links_recentes = {(e, i): st for e, i, st in MetricaLink.objects
+                      .filter(equipamento_id__in=list(equipamentos), ts__gt=desde)
+                      .order_by("ts").values_list("equipamento_id", "interface", "status")}
     for r in dados.get("resultados", []):
         eq = equipamentos.get(r.get("id"))
         if not eq:
@@ -425,16 +461,18 @@ def _processar_resultados(agente, dados, agora):
 
         _transicao_status(eq, _status_a_partir(r), agora, r.get("servico_ok"))
         eq.save()
-        metricas.append(Metrica(
-            equipamento=eq, ts=agora, online=bool(r.get("online")),
-            latencia_ms=r.get("latencia_ms"), perda_pct=r.get("perda_pct"),
-        ))
+        if recentes.get(eq.pk) != bool(r.get("online")):
+            metricas.append(Metrica(
+                equipamento=eq, ts=agora, online=bool(r.get("online")),
+                latencia_ms=r.get("latencia_ms"), perda_pct=r.get("perda_pct"),
+            ))
 
         for ev in r.get("eventos", []) or []:
             registrar_evento_dispositivo(eq, ev, agora)
 
     Metrica.objects.bulk_create(metricas)
-    MetricaLink.objects.bulk_create(metricas_link)
+    MetricaLink.objects.bulk_create([m for m in metricas_link
+                                     if links_recentes.get((m.equipamento_id, m.interface)) != m.status])
     _verificar_queda_geral(agente, agora)
     _fechar_perimetro(agente, agora)
     return len(metricas)

@@ -439,3 +439,25 @@ class RelatorioTest(TestCase):
         ag.refresh_from_db()
         self.assertIsNotNone(ag.ultimo_contato)
         self.assertEqual(ag.versao, "1.0.13")
+
+    def test_metricas_enxutas_e_retencao(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from . import servicos
+        from .models import Metrica
+        cli = Cliente.objects.create(nome="Xapada", chave="4100")
+        ag = Agente.objects.create(cliente=cli)
+        eq = Equipamento.objects.create(cliente=cli, nome="CAM", categoria="camera", ip="10.0.0.5")
+        on = {"resultados": [{"id": eq.pk, "online": True, "latencia_ms": 2.0, "perda_pct": 0.0}]}
+        off = {"resultados": [{"id": eq.pk, "online": False, "latencia_ms": None, "perda_pct": 100.0}]}
+        servicos.processar_relatorio(ag, on)
+        servicos.processar_relatorio(ag, on)  # 30 s depois, nada mudou: não grava
+        self.assertEqual(Metrica.objects.count(), 1)
+        servicos.processar_relatorio(ag, off)  # mudou: grava na hora
+        self.assertEqual(Metrica.objects.count(), 2)
+        Metrica.objects.update(ts=timezone.now() - timedelta(days=10))
+        servicos.processar_relatorio(ag, off)  # sem métrica recente: grava
+        self.assertEqual(servicos.limpar_metricas_antigas(forcar=True), 2)
+        self.assertEqual(Metrica.objects.count(), 1)
