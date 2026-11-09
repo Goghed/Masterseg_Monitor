@@ -382,11 +382,16 @@ def _processar_links(eq, antigos, novos, agora, metricas_link):
     return novos
 
 
-@transaction.atomic
 def processar_relatorio(agente: Agente, dados: dict, ip_origem=None):
+    """O contato é gravado antes e à parte: com muitos equipamentos o processamento
+    demora, e o agente não pode aparecer como "sem contato" por isso."""
     agora = timezone.now()
     _registrar_contato(agente, dados, ip_origem, agora)
+    return _processar_resultados(agente, dados, agora)
 
+
+@transaction.atomic
+def _processar_resultados(agente, dados, agora):
     ids = [r.get("id") for r in dados.get("resultados", []) if r.get("id")]
     equipamentos = {
         e.pk: e for e in Equipamento.objects.select_for_update()

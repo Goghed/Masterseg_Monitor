@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import platform
+import random
 import signal
 import socket
 import subprocess
@@ -31,7 +32,7 @@ from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
 from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.12"
+VERSAO = "1.0.13"
 log = logging.getLogger("agente")
 
 
@@ -40,7 +41,7 @@ class Agente:
         self.url = cfg.get("plataforma", "url").rstrip("/")
         self.token = cfg.get("plataforma", "token")
         self.verificar_tls = cfg.getboolean("plataforma", "verificar_tls", fallback=True)
-        self.threads = cfg.getint("agente", "threads", fallback=16)
+        self.threads = cfg.getint("agente", "threads", fallback=32)
         self.coleta_lenta_s = cfg.getint("agente", "coleta_detalhes_segundos", fallback=300)
         self.recarregar_config_s = cfg.getint("agente", "recarregar_config_segundos", fallback=300)
         # Depois de uma senha recusada, espera isto antes de tentar a MESMA senha de novo.
@@ -67,6 +68,8 @@ class Agente:
         self.estado = {}
         self.parar = threading.Event()
         self.ultimo_envio_ok = False
+        self.ultimo_contato_ok = time.monotonic()
+        self.enviando = False
 
     # ------------------------------------------------------------ plataforma
     def carregar_config(self):
@@ -98,9 +101,27 @@ class Agente:
             "sistema": f"{platform.system()} {platform.release()}", "resultados": resultados,
             "pausado": self.pausado, "iniciado_em": self.iniciado_em,
         }
-        r = self.http.post(f"{self.url}/api/agente/relatorio/", json=payload, timeout=20)
-        r.raise_for_status()
+        self.enviando = True
+        try:
+            r = self.http.post(f"{self.url}/api/agente/relatorio/", json=payload, timeout=90)
+            r.raise_for_status()
+        finally:
+            self.enviando = False
+        self.ultimo_contato_ok = time.monotonic()
         return r.json()
+
+    def sinal_de_vida(self):
+        """Enquanto um ciclo longo roda, avisa a plataforma que o agente está vivo
+        (relatório vazio), para ele não aparecer como "sem contato"."""
+        while not self.parar.wait(10):
+            if self.enviando or time.monotonic() - self.ultimo_contato_ok < self.intervalo:
+                continue  # relatório a caminho: não disputa o banco da plataforma com ele
+            try:
+                resp = self.enviar([])
+                log.info("Sinal de vida enviado durante um ciclo longo")
+                self.executar_comando(resp.get("comando"))
+            except requests.RequestException as exc:
+                log.warning("Sinal de vida não chegou na plataforma: %s", exc)
 
     # ------------------------------------------------------------ checagem
     def _driver(self, eq):
@@ -111,10 +132,14 @@ class Agente:
         return st["driver"](eq)
 
     def checar(self, eq):
-        st = self.estado.setdefault(eq["id"], {"falhas": 0, "confirmado": None, "coleta_em": 0})
+        # Coleta lenta espalhada nos primeiros minutos: com 100+ equipamentos, todos
+        # coletando no mesmo ciclo deixam o ciclo longo demais.
+        espalhar = 0 if self.modo_unico else random.uniform(0, self.coleta_lenta_s)
+        st = self.estado.setdefault(eq["id"], {"falhas": 0, "confirmado": None,
+                                               "coleta_em": time.monotonic() - espalhar})
         st.setdefault("falhas", 0)
         st.setdefault("confirmado", None)
-        st.setdefault("coleta_em", 0)
+        st.setdefault("coleta_em", time.monotonic() - espalhar)
         driver = self._driver(eq)
         teste = alcancavel(eq["ip"], driver.portas())
 
@@ -161,7 +186,7 @@ class Agente:
 
         # Coleta lenta (identificação, canais, HDs) só com o equipamento respondendo.
         if teste["online"] and time.monotonic() - st["coleta_em"] >= self.coleta_lenta_s:
-            st["coleta_em"] = time.monotonic()
+            st["coleta_em"] = time.monotonic() + random.uniform(-15, 15)  # mantém espalhado
             try:
                 dados = driver.coletar()
                 resultado.update({k: v for k, v in dados.items() if v and k != "detalhes"})
@@ -195,6 +220,7 @@ class Agente:
         # Pausado ou sem equipamentos, o relatório vai vazio: serve de sinal de vida
         # e é por ele que chegam os comandos (inclusive o "retomar").
         resultados = []
+        inicio_ciclo = time.monotonic()
         if self.equipamentos and not self.pausado:
             with ThreadPoolExecutor(max_workers=self.threads) as pool:
                 resultados = [r for r in pool.map(self._checar_seguro, self.equipamentos) if r]
@@ -205,8 +231,8 @@ class Agente:
                 log.info("Pausado pela plataforma: nenhum equipamento testado")
             else:
                 on = sum(1 for r in resultados if r["online"])
-                log.info("Relatório enviado: %d/%d online (%s processados)",
-                         on, len(resultados), resp.get("processados"))
+                log.info("Relatório enviado: %d/%d online (%s processados), ciclo de %.0f s",
+                         on, len(resultados), resp.get("processados"), time.monotonic() - inicio_ciclo)
             if not self.modo_unico:
                 self.executar_comando(resp.get("comando"))
         except requests.RequestException as exc:
@@ -242,6 +268,7 @@ class Agente:
 
     def rodar(self):
         log.info("MasterSeg Agente %s iniciando, plataforma %s", VERSAO, self.url)
+        threading.Thread(target=self.sinal_de_vida, daemon=True, name="sinal-de-vida").start()
         while not self.parar.is_set():
             inicio = time.monotonic()
             self.ciclo()

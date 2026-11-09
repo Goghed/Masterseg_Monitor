@@ -426,3 +426,16 @@ class RelatorioTest(TestCase):
         item = self.client.get(f"/api/cliente/{cli.chave}/").json()["secoes"][0]["itens"][0]
         self.assertEqual(item["canais_em_uso"], 4)
         self.assertContains(self.client.get(reverse("cad_equipamento", args=[cerca.pk])), "Zonas da cerca")
+
+    def test_contato_gravado_mesmo_se_o_processamento_falhar(self):
+        from unittest import mock
+
+        from . import servicos
+        cli = Cliente.objects.create(nome="Grande", chave="4024")
+        ag = Agente.objects.create(cliente=cli)
+        with mock.patch.object(servicos, "_processar_resultados", side_effect=RuntimeError("lento")):
+            with self.assertRaises(RuntimeError):
+                servicos.processar_relatorio(ag, {"resultados": [], "versao": "1.0.13"})
+        ag.refresh_from_db()
+        self.assertIsNotNone(ag.ultimo_contato)
+        self.assertEqual(ag.versao, "1.0.13")
