@@ -4,12 +4,22 @@
 <aside class="cad-lateral">
   <section class="painel cad-instalar">
     <div class="painel-cab"><h2>Instalar no servidor do cliente</h2></div>
+    {% if instalador_exe %}
+    <ol class="cad-passos">
+      <li>Baixe o instalador <b>no computador que vai monitorar</b>. Ele já vem com a URL e o token deste agente.</li>
+      <li>Dê dois cliques no <code>.exe</code> e aceite o pedido de administrador. Ele instala, testa e já deixa o agente rodando.</li>
+      <li>A situação abaixo muda sozinha para “Conectado”.</li>
+    </ol>
+    <a class="cad-botao cad-botao-forte" href="{% url 'cad_agente_pacote' objeto.pk %}" download>Baixar instalador (.exe)</a>
+    <a class="cad-link cad-sub" href="{% url 'cad_agente_pacote' objeto.pk %}?formato=zip" download>ou o pacote .zip (instalar.bat)</a>
+    {% else %}
     <ol class="cad-passos">
       <li>Abra esta página <b>no servidor do cliente</b> e baixe o instalador. Ele já vem com a URL e o token deste agente.</li>
       <li>Extraia o zip, clique com o botão direito em <code>instalar.bat</code> e escolha <b>Executar como administrador</b>.</li>
       <li>O instalador testa a conexão e mostra “Relatório entregue na plataforma”. A situação abaixo muda sozinha.</li>
     </ol>
     <a class="cad-botao cad-botao-forte" href="{% url 'cad_agente_pacote' objeto.pk %}" download>Baixar instalador (Windows)</a>
+    {% endif %}
     <p class="cad-conexao" data-conexao-agente="{{ objeto.pk }}" data-st="{% if objeto.online %}online{% elif objeto.ultimo_contato %}offline{% else %}desconhecido{% endif %}" aria-live="polite">
       <span class="st" aria-hidden="true"></span>
       <span data-conexao-texto>{% if objeto.online %}Conectado. Último contato {{ objeto.ultimo_contato|timesince }} atrás.{% elif objeto.ultimo_contato %}Sem contato desde {{ objeto.ultimo_contato|date:"d/m/Y H:i" }}.{% else %}Aguardando a primeira conexão do agente.{% endif %}</span>

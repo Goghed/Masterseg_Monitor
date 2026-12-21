@@ -1,4 +1,4 @@
-/* MasterSeg Monitor — front sem dependências.
+/* E-Monitor — front sem dependências.
    Cada tela busca um JSON e redesenha; a atualização é por polling
    e pausa quando a aba não está visível. */
 (() => {
@@ -102,12 +102,18 @@
       mostrarCliente ? `<a href="/cliente/${encodeURIComponent(ev.cliente.chave)}/">${esc(ev.cliente.chave)} ${esc(ev.cliente.nome)}</a>` : "",
       `<span>${ha(ultima)}</span>`,
       ev.ocorrencias > 1 ? `<span class="ev-vezes">${ev.ocorrencias}× desde ${hoje(ev.criado_em) ? fmtHora(ev.criado_em) : fmtData(ev.criado_em)}</span>` : "",
-      ev.problema && ev.resolvido ? "<span>Resolvido</span>" : "",
     ].join("");
-    const decisao = ev.problema ? `<span class="decisao" data-d="${esc(ev.decisao)}">${esc(ev.decisao_label)}</span>` : "";
+    // Sempre diz se precisa de técnico; resolvido não pede mais nada.
+    let decisao = "";
+    if (ev.problema && ev.resolvido) decisao = `<span class="decisao" data-d="resolvido">Normalizado, sem técnico</span>`;
+    else if (ev.problema && ev.decisao === "chamar_tecnico") decisao = `<span class="decisao" data-d="chamar_tecnico">Chamar técnico</span>`;
+    else if (ev.problema && ev.decisao === "pendente") decisao = `<span class="decisao" data-d="pendente">Em análise</span>`;
+    else if (ev.problema) decisao = `<span class="decisao" data-d="sem_tecnico">Sem técnico${
+      ev.decisao !== "nenhuma" && ev.decisao !== "aguardar" ? ` · ${esc(ev.decisao_label)}` : ""}</span>`;
+    const aconteceu = ev.problema ? (ev.resolvido
+      ? `Voltou ao normal ${ha(ev.resolvido_em)}. ${ev.detalhe || ""}` : ev.detalhe || ev.tipo_label) : "";
     const analise = ev.problema ? `
       <div class="ev-analise">
-        ${ev.detalhe ? `<p>${esc(ev.detalhe)}</p>` : ""}
         <p><b>${esc(ev.decisao_label)}${ev.prioridade ? `, prioridade ${ev.prioridade}` : ""}.</b>
         ${esc(ev.justificativa || "Aguardando análise.")}
         ${ev.analisado_por ? ` <span>(${ev.analisado_por === "ia" ? "análise da IA" : ev.aguarda_ia ? "regra automática; a IA ainda vai revisar" : "regra automática"})</span>` : ""}</p>
@@ -115,7 +121,8 @@
     return `<li class="ev${ev.resolvido ? " resolvido" : ""}" data-id="${ev.id}">
       <button class="ev-linha" type="button" aria-expanded="false" ${ev.problema ? "" : "disabled"}>
         <span class="ev-hora">${quando}</span><i class="st st-${st}"></i>
-        <span><span class="ev-titulo">${esc(ev.titulo)}</span><span class="ev-sub">${sub}</span></span>
+        <span><span class="ev-titulo">${esc(ev.titulo)}</span>${aconteceu
+          ? `<span class="ev-aconteceu">${esc(aconteceu.trim())}</span>` : ""}<span class="ev-sub">${sub}</span></span>
         ${decisao}
       </button>${analise}</li>`;
   }
@@ -393,6 +400,38 @@
       .map(([k, v]) => `<div><dt>${k}</dt><dd title="${esc(v)}">${esc(v)}</dd></div>`).join("")}</dl>`;
   }
 
+  // Resumo do desempenho na rede (24 h): nota + disponibilidade, latência, perda e quedas.
+  function notaRede(d) {
+    if (!d) return null;
+    const lat = d.latencia_media ?? 0, perda = d.perda_media ?? 0;
+    if (d.disponibilidade >= 99.5 && lat < 50 && perda < 1 && d.quedas === 0) return ["otimo", "Ótimo"];
+    if (d.disponibilidade >= 98 && lat < 150 && perda < 5 && d.quedas <= 2) return ["bom", "Bom"];
+    if (d.disponibilidade >= 95 && lat < 300 && perda < 15) return ["regular", "Regular"];
+    return ["ruim", "Ruim"];
+  }
+  function blocoDesempenho(d, compacto = false) {
+    if (!d) return `<div class="desemp" data-nota="sem"><p class="desemp-tit">Desempenho na rede · 24 h</p>
+      <p class="desemp-vazio">Ainda sem medições suficientes.</p></div>`;
+    const [nota, rotulo] = notaRede(d);
+    const itens = [
+      ["Disponível", `${d.disponibilidade}%`],
+      ["Latência média", d.latencia_media != null ? fmtMs(d.latencia_media) : "—"],
+      ["Pico", d.latencia_max != null ? fmtMs(d.latencia_max) : "—"],
+      ["Perda média", d.perda_media != null ? `${d.perda_media}%` : "—"],
+      ["Quedas", String(d.quedas)],
+    ];
+    if (compacto) {
+      return `<p class="desemp-linha" data-nota="${nota}" title="Desempenho na rede nas últimas 24 h: ${
+        itens.map(([k, v]) => `${k} ${v}`).join(", ")}"><b>${rotulo}</b><span>${esc(itens[0][1])}</span><span>${
+        esc(itens[1][1])}</span><span>${d.quedas} queda${d.quedas === 1 ? "" : "s"}</span></p>`;
+    }
+    return `<div class="desemp" data-nota="${nota}">
+      <p class="desemp-tit">Desempenho na rede · 24 h <b>${rotulo}</b></p>
+      <dl>${itens.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+      <div class="desemp-barra" title="${d.disponibilidade}% do tempo respondendo"><i style="width:${Math.max(0, Math.min(100, d.disponibilidade))}%"></i></div>
+    </div>`;
+  }
+
   function desenharFicha(e) {
     const det = e.detalhes || {};
     const lat = e.latencia_ms != null ? `${e.latencia_ms.toFixed(e.latencia_ms < 10 ? 1 : 0)} ms` : "sem resposta";
@@ -400,7 +439,6 @@
       ["IP", `${e.ip}${e.porta && e.porta !== 80 ? `:${e.porta}` : ""}`],
       ["Latência", lat],
       ["Perda de pacotes", e.perda_pct ? `${Math.round(e.perda_pct)}%` : null],
-      ["Disponibilidade 24h", e.disponibilidade_24h != null ? `${e.disponibilidade_24h}%` : null],
       ["Firmware", e.firmware], ["Serial", e.serial],
       ["Depende de", e.depende_de],
     ];
@@ -469,6 +507,7 @@
       <div class="f-grafico">${sparkline(e.sparkline, 150, 44)}<p>Latência na última hora</p></div>
       ${extras.length ? `<div class="f-extra">${extras.join("")}</div>` : ""}
       ${det.links && det.links.length ? blocoLinks(det.links, det.netwatch) : ""}
+      ${blocoDesempenho(e.desempenho)}
     </article>`;
   }
 
@@ -672,12 +711,17 @@
       ["Depende de", e.depende_de],
       ["Último teste", e.ultimo_check ? ha(e.ultimo_check) : "aguardando o agente"],
     ];
+    const foto = e.foto_em ? `<a class="cam-foto" href="/api/equipamento/${e.id}/foto.jpg?t=${encodeURIComponent(e.foto_em)}"
+        target="_blank" rel="noopener" title="Foto de ${esc(fmtData(e.foto_em))} ${esc(fmtHora(e.foto_em))}. Clique para ampliar">
+        <img src="/api/equipamento/${e.id}/foto.jpg?t=${encodeURIComponent(e.foto_em)}" alt="Local da câmera ${esc(e.nome)}" loading="lazy"></a>` : "";
     return `<article class="cam" data-st="${e.status}"${e.incidente && e.incidente.chamar_tecnico ? ' data-tecnico="true"' : ""}>
+      ${foto}
       <p class="cam-nome"><i class="st st-${e.status}"></i>${esc(e.nome)}</p>
       <p class="cam-modelo" title="${esc(modelo)}">${esc(modelo) || "Modelo ainda não lido"}</p>
       <p class="cam-sub"><span>${esc(e.ip)}</span><span>${lat}</span></p>
       ${det.erro_coleta ? `<p class="cam-aviso" title="${esc(det.erro_coleta)}">Leitura da API: ${esc(det.erro_coleta)}</p>` : ""}
       ${e.status === "offline" ? `<p class="cam-off">Sem resposta ${ha(e.status_desde)}</p>` : sparkline(e.sparkline, 180, 26)}
+      ${blocoDesempenho(e.desempenho, true)}
       <details class="cam-mais" data-id="${e.id}"${camsAbertas.has(String(e.id)) ? " open" : ""}>
         <summary>Detalhes</summary>${dados(pares)}
       </details>

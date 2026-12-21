@@ -306,6 +306,11 @@ class HikvisionISAPI(Driver):
             })
         return hdds
 
+    def foto(self):
+        # Substream (102) primeiro: imagem menor, poupa a internet do cliente.
+        return self._primeiro_jpeg(["/ISAPI/Streaming/channels/102/picture",
+                                    "/ISAPI/Streaming/channels/101/picture"])
+
     def reiniciar(self):
         try:
             r = self.sessao.put(self.base + "/ISAPI/System/reboot", timeout=self.timeout)

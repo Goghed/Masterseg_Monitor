@@ -1,4 +1,4 @@
-# MasterSeg Monitor
+# E-Monitor
 
 Plataforma Django que recebe o estado dos equipamentos dos clientes, mostra tudo ao vivo e faz a triagem dos eventos (regras + IA) para decidir se o técnico precisa ser chamado. Um agente em Python, instalado num Raspberry Pi (ou qualquer Linux/Windows) na rede do cliente, faz os testes e reporta.
 

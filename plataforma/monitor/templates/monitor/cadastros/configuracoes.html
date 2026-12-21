@@ -1,0 +1,128 @@
+{% extends "monitor/cadastros/base.html" %}
+{% block titulo %}Configurações{% endblock %}
+{% block cad %}
+<div class="cad-cab">
+  <div>
+    <h1 class="titulo-tela">Configurações</h1>
+    <p class="bloco-resumo">Licença de uso e dados desta instalação.</p>
+  </div>
+</div>
+
+<div class="cad-grade com-lateral">
+  <div class="cad-form">
+    <section class="cad-secao lic-situacao" data-demo="{{ s.demo|yesno:'true,false' }}">
+      <legend>Licença</legend>
+      <p class="lic-modo">
+        {% if s.demo %}<b>Versão de demonstração</b>
+          <span>Monitora {{ demo_clientes }} cliente e até {{ demo_equip }} equipamentos.
+            Cada cliente a mais precisa de uma licença.</span>
+        {% else %}<b>Licenciado</b>
+          <span>{{ s.clientes_limite }} cliente{{ s.clientes_limite|pluralize }} liberado{{ s.clientes_limite|pluralize }}, com equipamentos à vontade em cada um.</span>
+        {% endif %}
+      </p>
+
+      <div class="lic-uso">
+        <div>
+          <p><span>Clientes ativos</span><b>{{ s.clientes_usados }} de {{ s.clientes_limite }}</b></p>
+          <div class="lic-trilho" data-cheio="{% if s.clientes_usados >= s.clientes_limite %}true{% endif %}"><i style="width:{{ pct_clientes }}%"></i></div>
+        </div>
+        <div>
+          <p><span>Equipamentos monitorados</span>
+            <b>{{ s.equipamentos_usados }}{% if s.equipamentos_limite is not None %} de {{ s.equipamentos_limite }}{% endif %}</b></p>
+          {% if s.equipamentos_limite is not None %}
+          <div class="lic-trilho" data-cheio="{% if s.equipamentos_usados >= s.equipamentos_limite %}true{% endif %}"><i style="width:{{ pct_equip }}%"></i></div>
+          {% else %}<p class="cad-sub">Sem limite com licença ativa.</p>{% endif %}
+        </div>
+      </div>
+      {% if excedido %}
+      <p class="cad-aviso lic-excedido">Há mais clientes ou equipamentos ativos do que a licença cobre. O que já está
+        cadastrado continua sendo monitorado, mas novos cadastros ficam bloqueados até ativar licenças suficientes.</p>
+      {% endif %}
+    </section>
+
+    <form class="cad-secao" method="post">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="ativar">
+      <legend>Ativar uma licença</legend>
+      <p class="cad-nota">Ao comprar, informe o <b>código da instalação</b> ao lado. A chave que você receber
+        só funciona nesta instalação. Cada licença libera o número de clientes que foi comprado.</p>
+      <div class="campo campo-textarea">
+        <label for="chave">Chave de licença</label>
+        <textarea id="chave" name="chave" rows="4" required spellcheck="false" autocomplete="off"
+                  class="mono" placeholder="MSM1.…"></textarea>
+      </div>
+      <div class="cad-acoes" style="margin-top:14px">
+        <button class="cad-botao cad-botao-forte" type="submit">Ativar licença</button>
+      </div>
+    </form>
+
+    <section class="cad-secao">
+      <legend>Licenças ativadas</legend>
+      {% if licencas %}
+      <div class="cad-tabela-rolagem">
+      <table class="cad-tabela">
+        <thead><tr><th>Código</th><th>Titular</th><th>Clientes</th><th>Validade</th><th>Ativada em</th><th>Situação</th>{% if user.is_superuser %}<th></th>{% endif %}</tr></thead>
+        <tbody>
+        {% for l in licencas %}
+          <tr>
+            <td class="mono">{{ l.codigo }}</td>
+            <td>{{ l.titular|default:"—" }}</td>
+            <td class="num">{{ l.clientes }}</td>
+            <td>{{ l.validade|date:"d/m/Y"|default:"Sem validade" }}</td>
+            <td>{{ l.ativada_em|date:"d/m/Y H:i" }}{% if l.ativada_por %}<span class="cad-sub">por {{ l.ativada_por }}</span>{% endif %}</td>
+            <td><span class="st st-{% if l.vigente %}online{% else %}offline{% endif %}"></span>{% if l.vigente %}Vigente{% else %}Vencida{% endif %}</td>
+            {% if user.is_superuser %}<td>
+              <form method="post" data-confirmar="Remover a licença {{ l.codigo }} desta instalação? Os clientes que ela libera deixam de contar.">
+                {% csrf_token %}<input type="hidden" name="acao" value="remover"><input type="hidden" name="licenca" value="{{ l.pk }}">
+                <button class="cad-link cad-link-perigo" type="submit">Remover</button>
+              </form></td>{% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <p class="cad-nada">Nenhuma licença ativada. A plataforma está na versão de demonstração.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="cad-lateral">
+    <section class="painel">
+      <div class="painel-cab"><h2>Código da instalação</h2>
+        <button class="painel-nota cad-link" type="button" data-copiar="codigo-instalacao">Copiar</button></div>
+      <p class="lic-codigo mono" id="codigo-instalacao">{{ config.instalacao }}</p>
+      <p class="cad-nota">Envie este código ao comprar licenças. Ele identifica esta plataforma.</p>
+    </section>
+
+    {% if user.is_superuser %}
+    <form class="painel cad-form" method="post" enctype="multipart/form-data">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="instalador">
+      <div class="painel-cab"><h2>Instalador do agente</h2></div>
+      {% if instalador %}
+      <p class="cad-nota">Instalador .exe ativo: {{ instalador.tamanho_mb }} MB, enviado em {{ instalador.enviado_em }}.
+        O link “Instalador” de cada agente baixa um arquivo só, já com a configuração do cliente.</p>
+      {% else %}
+      <p class="cad-nota">Nenhum .exe enviado: o link “Instalador” baixa o pacote .zip. Gere o
+        <code>E-Monitor-Agente-Instalador.exe</code> com <code>agente\windows\gerar_instalador.bat</code> e envie aqui.</p>
+      {% endif %}
+      <div class="campo"><label for="exe">Novo instalador (.exe)</label>
+        <input id="exe" name="exe" type="file" accept=".exe" required></div>
+      <div class="cad-acoes"><button class="cad-botao" type="submit">Enviar</button></div>
+    </form>
+    {% endif %}
+
+    <form class="painel cad-form" method="post">
+      {% csrf_token %}
+      <input type="hidden" name="acao" value="empresa">
+      <div class="painel-cab"><h2>Empresa</h2></div>
+      <div class="campo">
+        <label for="empresa">Nome da empresa que opera o monitoramento</label>
+        <input id="empresa" name="empresa" maxlength="150" value="{{ config.empresa }}">
+      </div>
+      <div class="cad-acoes"><button class="cad-botao" type="submit">Salvar</button></div>
+    </form>
+  </aside>
+</div>
+{% endblock %}

@@ -359,3 +359,65 @@ class Evento(models.Model):
     @property
     def e_problema(self):
         return self.tipo not in self.TIPOS_RECUPERACAO | self.TIPOS_INFORMATIVOS
+
+
+def gerar_codigo_instalacao():
+    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    bruto = "".join(secrets.choice(alfabeto) for _ in range(12))
+    return "-".join(bruto[i:i + 4] for i in range(0, 12, 4))
+
+
+class Configuracao(models.Model):
+    """Configuração única da instalação (sempre pk=1)."""
+    instalacao = models.CharField("código da instalação", max_length=20, unique=True,
+                                  default=gerar_codigo_instalacao, editable=False)
+    empresa = models.CharField("empresa", max_length=150, blank=True,
+                               help_text="Nome da empresa que opera o monitoramento.")
+
+    class Meta:
+        verbose_name = "configuração"
+        verbose_name_plural = "configuração"
+
+    def __str__(self):
+        return f"Instalação {self.instalacao}"
+
+    @classmethod
+    def atual(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+
+class Licenca(models.Model):
+    """Licença ativada. Cada uma libera um número de clientes monitorados."""
+    codigo = models.CharField("código", max_length=40, unique=True)
+    chave = models.TextField(editable=False)
+    titular = models.CharField(max_length=150, blank=True)
+    clientes = models.PositiveIntegerField("clientes liberados")
+    validade = models.DateField(null=True, blank=True)
+    emitida_em = models.DateField(null=True, blank=True)
+    ativada_em = models.DateTimeField(auto_now_add=True)
+    ativada_por = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        ordering = ["-ativada_em"]
+        verbose_name = "licença"
+
+    def __str__(self):
+        return f"{self.codigo} ({self.clientes} clientes)"
+
+    @property
+    def vigente(self):
+        return self.validade is None or self.validade >= timezone.localdate()
+
+
+class FotoCamera(models.Model):
+    """Última foto enviada pelo agente (uma por câmera, sobrescrita): mostra o local
+    da câmera no card para facilitar a manutenção."""
+    equipamento = models.OneToOneField(Equipamento, on_delete=models.CASCADE, related_name="foto",
+                                       primary_key=True)
+    imagem = models.BinaryField()
+    capturada_em = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "foto da câmera"
+        verbose_name_plural = "fotos das câmeras"

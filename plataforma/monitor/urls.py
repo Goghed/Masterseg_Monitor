@@ -28,6 +28,7 @@ urlpatterns = [
     path("cadastros/usuarios/novo/", cadastros.usuario_form, name="cad_usuario_novo"),
     path("cadastros/usuarios/<int:pk>/", cadastros.usuario_form, name="cad_usuario"),
     path("cadastros/usuarios/<int:pk>/excluir/", cadastros.usuario_excluir, name="cad_usuario_excluir"),
+    path("configuracoes/", cadastros.configuracoes, name="cad_configuracoes"),
     path("entrar/", auth_views.LoginView.as_view(template_name="monitor/login.html"), name="login"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
 
@@ -40,4 +41,6 @@ urlpatterns = [
     path("api/agente/config/", api_agente.config, name="api_agente_config"),
     path("api/agente/relatorio/", api_agente.relatorio, name="api_agente_relatorio"),
     path("api/agente/eventos/", api_agente.eventos, name="api_agente_eventos"),
+    path("api/agente/foto/<int:pk>/", api_agente.foto, name="api_agente_foto"),
+    path("api/equipamento/<int:pk>/foto.jpg", views.foto_camera, name="foto_camera"),
 ]

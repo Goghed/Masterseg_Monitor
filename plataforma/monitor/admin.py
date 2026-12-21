@@ -2,6 +2,7 @@ from django.contrib import admin, messages
 from django.utils.html import format_html
 
 from .forms import EquipamentoForm, criar_lote
+from . import licenca
 from .models import Agente, Cliente, Equipamento, Evento, LinkWAN
 
 
@@ -18,6 +19,9 @@ class ClienteAdmin(admin.ModelAdmin):
     list_filter = ("ativo", "gold", "portaria_remota", "cidade")
     search_fields = ("nome", "chave", "cidade")
     inlines = [AgenteInline]
+
+    def has_add_permission(self, request):
+        return not licenca.bloqueio_clientes() and super().has_add_permission(request)
 
 
 @admin.register(Agente)

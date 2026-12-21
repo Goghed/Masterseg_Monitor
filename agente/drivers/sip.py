@@ -31,7 +31,7 @@ def sip_options(host, porta=PORTA_SIP, timeout_s=2.0, tentativas=2):
                "CSeq: 1 OPTIONS\r\n"
                f"Contact: <sip:masterseg@{local_ip}:{local_porta}>\r\n"
                "Accept: application/sdp\r\n"
-               "User-Agent: MasterSegMonitor\r\n"
+               "User-Agent: E-Monitor\r\n"
                "Content-Length: 0\r\n\r\n").encode()
         for _ in range(tentativas):
             inicio = time.perf_counter()

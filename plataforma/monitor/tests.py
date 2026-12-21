@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
-from .models import Agente, Cliente, Equipamento, LinkWAN
+from .models import Agente, Cliente, Equipamento, Licenca, LinkWAN
 
 LINKS_VAZIO = {"links-TOTAL_FORMS": "0", "links-INITIAL_FORMS": "0",
                "links-MIN_NUM_FORMS": "0", "links-MAX_NUM_FORMS": "1000"}
@@ -22,6 +22,7 @@ class CadastrosTest(TestCase):
         self.client.force_login(self.staff)
         self.cli = Cliente.objects.create(nome="Condomínio Azul", chave="MS-0001")
         self.outro = Cliente.objects.create(nome="Outro", chave="MS-0002")
+        Licenca.objects.create(codigo="TESTE", chave="-", clientes=50)
 
     def test_paginas_abrem(self):
         ag = Agente.objects.create(cliente=self.cli)
@@ -102,18 +103,18 @@ class CadastrosTest(TestCase):
         ag = Agente.objects.create(cliente=self.cli)
         r = self.client.get(reverse("cad_agente_pacote", args=[ag.pk]))
         self.assertEqual(r["Content-Type"], "application/zip")
-        self.assertIn('filename="masterseg-agente-ms-0001.zip"', r["Content-Disposition"])
+        self.assertIn('filename="e-monitor-agente-ms-0001.zip"', r["Content-Disposition"])
         z = zipfile.ZipFile(io.BytesIO(r.content))
         nomes = set(z.namelist())
         for arquivo in ("instalar.bat", "instalar.ps1", "agente.py", "verificacoes.py",
                         "requirements.txt", "drivers/__init__.py", "agente.ini"):
-            self.assertIn(f"masterseg-agente-ms-0001/{arquivo}", nomes)
-        ini = z.read("masterseg-agente-ms-0001/agente.ini").decode()
+            self.assertIn(f"e-monitor-agente-ms-0001/{arquivo}", nomes)
+        ini = z.read("e-monitor-agente-ms-0001/agente.ini").decode()
         self.assertIn(f"token = {ag.token}\r\n", ini)
         self.assertIn("url = http://testserver\r\n", ini)
-        bat = z.read("masterseg-agente-ms-0001/instalar.bat")
+        bat = z.read("e-monitor-agente-ms-0001/instalar.bat")
         self.assertNotIn(b"\n", bat.replace(b"\r\n", b""))  # só CRLF
-        self.assertTrue(z.read("masterseg-agente-ms-0001/instalar.ps1").startswith(b"\xef\xbb\xbf"))
+        self.assertTrue(z.read("e-monitor-agente-ms-0001/instalar.ps1").startswith(b"\xef\xbb\xbf"))
 
     def test_equipamento_senha_cifrada_e_mantida(self):
         self.client.post(reverse("cad_equipamento_novo"), equip_post(self.cli, senha="segredo"))
@@ -461,3 +462,191 @@ class RelatorioTest(TestCase):
         servicos.processar_relatorio(ag, off)  # sem métrica recente: grava
         self.assertEqual(servicos.limpar_metricas_antigas(forcar=True), 2)
         self.assertEqual(Metrica.objects.count(), 1)
+
+
+def _par_de_chaves():
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    privada = Ed25519PrivateKey.generate()
+    publica = privada.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return privada, base64.urlsafe_b64encode(publica).decode().rstrip("=")
+
+
+def _emitir(privada, **dados):
+    import base64
+    import json
+    b = lambda x: base64.urlsafe_b64encode(x).decode().rstrip("=")
+    corpo = json.dumps({"v": 1, "id": "L-1", "cli": 1, "emi": "2026-12-01", **dados}).encode()
+    return f"MSM1.{b(corpo)}.{b(privada.sign(b'MSM1.' + corpo))}"
+
+
+class LicencaTest(TestCase):
+    def setUp(self):
+        from unittest import mock
+
+        from . import licenca
+        from .models import Configuracao
+        self.privada, publica = _par_de_chaves()
+        p = mock.patch.object(licenca, "CHAVE_PUBLICA", publica)
+        p.start()
+        self.addCleanup(p.stop)
+        self.inst = Configuracao.atual().instalacao
+        self.staff = User.objects.create_user("staff", password="x", is_staff=True)
+        self.client.force_login(self.staff)
+
+    def test_demo_limita_clientes_e_equipamentos(self):
+        r = self.client.post(reverse("cad_cliente_novo"), {"chave": "A1", "nome": "Primeiro", "ativo": "on"})
+        cli = Cliente.objects.get(chave="A1")
+        r = self.client.post(reverse("cad_cliente_novo"), {"chave": "A2", "nome": "Segundo", "ativo": "on"})
+        self.assertContains(r, "versão de demonstração monitora 1 cliente")
+        self.assertFalse(Cliente.objects.filter(chave="A2").exists())
+        r = self.client.post(reverse("cad_equipamento_novo"), equip_post(cli, quantidade="4"))
+        self.assertContains(r, "até 3 equipamentos")
+        self.assertEqual(Equipamento.objects.count(), 0)
+        self.client.post(reverse("cad_equipamento_novo"), equip_post(cli, quantidade="3"))
+        self.assertEqual(Equipamento.objects.count(), 3)
+        r = self.client.post(reverse("cad_equipamento_novo"), equip_post(cli, ip="192.168.1.50"))
+        self.assertContains(r, "nenhum disponível")
+
+    def test_ativar_licenca_libera_clientes(self):
+        Cliente.objects.create(nome="Primeiro", chave="A1")
+        r = self.client.post(reverse("cad_configuracoes"), {
+            "acao": "ativar", "chave": _emitir(self.privada, inst=self.inst, cli=2, tit="Empresa X")}, follow=True)
+        self.assertContains(r, "Licença L-1 ativada")
+        self.assertContains(r, "1 de 2")
+        self.client.post(reverse("cad_cliente_novo"), {"chave": "A2", "nome": "Segundo", "ativo": "on"})
+        self.assertTrue(Cliente.objects.filter(chave="A2").exists())
+        r = self.client.post(reverse("cad_cliente_novo"), {"chave": "A3", "nome": "Terceiro", "ativo": "on"})
+        self.assertContains(r, "licenças de cliente estão em uso")
+        # Com licença, equipamentos sem limite
+        self.client.post(reverse("cad_equipamento_novo"), equip_post(Cliente.objects.get(chave="A1"), quantidade="5"))
+        self.assertEqual(Equipamento.objects.count(), 5)
+
+    def test_chaves_recusadas(self):
+        from .models import Licenca
+        casos = [
+            (_emitir(self.privada, inst="OUTR-AINS-TALA"), "emitida para a instalação OUTR-AINS-TALA"),
+            (_emitir(self.privada, inst=self.inst, val="2020-01-01"), "venceu em 01/01/2020"),
+            (_emitir(_par_de_chaves()[0], inst=self.inst), "não foi emitida pela MasterSeg"),
+            ("qualquer coisa", "Cole a chave inteira"),
+        ]
+        for chave, erro in casos:
+            r = self.client.post(reverse("cad_configuracoes"), {"acao": "ativar", "chave": chave}, follow=True)
+            self.assertContains(r, erro)
+        self.assertEqual(Licenca.objects.count(), 0)
+        boa = _emitir(self.privada, inst=self.inst)
+        self.client.post(reverse("cad_configuracoes"), {"acao": "ativar", "chave": boa})
+        r = self.client.post(reverse("cad_configuracoes"), {"acao": "ativar", "chave": boa}, follow=True)
+        self.assertContains(r, "já está ativada")
+
+    def test_pagina_mostra_codigo_da_instalacao(self):
+        r = self.client.get(reverse("cad_configuracoes"))
+        self.assertContains(r, self.inst)
+        self.assertContains(r, "Versão de demonstração")
+
+
+class DesempenhoTest(TestCase):
+    def test_resumo_de_24h_no_card(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from .models import Evento, Metrica
+        staff = User.objects.create_user("staff", password="x", is_staff=True)
+        self.client.force_login(staff)
+        cli = Cliente.objects.create(nome="Rede", chave="R1")
+        eq = Equipamento.objects.create(cliente=cli, nome="SW", categoria="switch", ip="10.0.0.2")
+        agora = timezone.now()
+        for i, (on, lat, perda) in enumerate([(True, 2, 0), (True, 4, 10), (False, None, 100), (True, 6, 0)]):
+            Metrica.objects.create(equipamento=eq, ts=agora - timedelta(minutes=i), online=on,
+                                   latencia_ms=lat, perda_pct=perda)
+        Evento.objects.create(cliente=cli, equipamento=eq, tipo=Evento.Tipo.EQUIP_OFFLINE, titulo="caiu",
+                              ocorrencias=2)
+        item = self.client.get(f"/api/cliente/{cli.chave}/").json()["secoes"][0]["itens"][0]
+        self.assertEqual(item["desempenho"], {"disponibilidade": 75.0, "latencia_media": 4.0, "latencia_max": 6.0,
+                                              "perda_media": 3.3, "quedas": 2})
+
+
+class FeedEFotoTest(TestCase):
+    def setUp(self):
+        self.staff = User.objects.create_user("staff", password="x", is_staff=True)
+        self.client.force_login(self.staff)
+        self.cli = Cliente.objects.create(nome="Fazenda", chave="F1")
+        self.ag = Agente.objects.create(cliente=self.cli)
+        self.cam = Equipamento.objects.create(cliente=self.cli, nome="C-31", categoria="camera", ip="10.0.0.31")
+
+    def test_um_evento_por_equipamento(self):
+        from django.utils import timezone
+
+        from .models import Evento
+        outra = Equipamento.objects.create(cliente=self.cli, nome="C-23", categoria="camera", ip="10.0.0.23")
+        T = Evento.Tipo
+        Evento.objects.create(cliente=self.cli, equipamento=self.cam, tipo=T.EQUIP_OFFLINE, titulo="C-31 caiu antes",
+                              resolvido_em=timezone.now())
+        Evento.objects.create(cliente=self.cli, equipamento=self.cam, tipo=T.EQUIP_ONLINE, titulo="C-31 voltou")
+        Evento.objects.create(cliente=self.cli, equipamento=self.cam, tipo=T.EQUIP_OFFLINE, titulo="C-31 intermitente",
+                              decisao=Evento.Decisao.CHAMAR_TECNICO)
+        Evento.objects.create(cliente=self.cli, equipamento=outra, tipo=T.EQUIP_OFFLINE, titulo="C-23 caiu",
+                              resolvido_em=timezone.now())
+        Evento.objects.create(cliente=self.cli, equipamento=outra, tipo=T.EQUIP_ONLINE, titulo="C-23 voltou")
+        eventos = self.client.get(f"/api/cliente/{self.cli.chave}/").json()["eventos"]
+        self.assertEqual([e["titulo"] for e in eventos], ["C-31 intermitente", "C-23 caiu"])
+        self.assertTrue(eventos[1]["resolvido"])
+        self.assertIsNotNone(eventos[1]["resolvido_em"])
+
+    def test_foto_da_camera(self):
+        jpeg = b"\xff\xd8\xff\xe0" + b"0" * 100
+        url = f"/api/agente/foto/{self.cam.pk}/"
+        auth = {"HTTP_AUTHORIZATION": f"Token {self.ag.token}"}
+        self.assertEqual(self.client.post(url, b"PNG", content_type="image/jpeg", **auth).status_code, 400)
+        self.assertEqual(self.client.post(url, jpeg, content_type="image/jpeg").status_code, 401)
+        self.assertEqual(self.client.post(url, jpeg, content_type="image/jpeg", **auth).status_code, 200)
+        alheio = Equipamento.objects.create(cliente=Cliente.objects.create(nome="X", chave="X1"), nome="Z",
+                                            categoria="camera", ip="1.1.1.1")
+        self.assertEqual(self.client.post(f"/api/agente/foto/{alheio.pk}/", jpeg, content_type="image/jpeg",
+                                          **auth).status_code, 404)
+        item = self.client.get(f"/api/cliente/{self.cli.chave}/").json()["secoes"][0]["itens"][0]
+        self.assertIsNotNone(item["foto_em"])
+        r = self.client.get(f"/api/equipamento/{self.cam.pk}/foto.jpg")
+        self.assertEqual((r.status_code, r["Content-Type"], r.content), (200, "image/jpeg", jpeg))
+        self.client.logout()
+        self.assertEqual(self.client.get(f"/api/equipamento/{self.cam.pk}/foto.jpg").status_code, 302)
+
+
+class InstaladorExeTest(TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from . import cadastros
+        self.pasta = Path(tempfile.mkdtemp())
+        p = mock.patch.object(cadastros, "caminho_instalador_exe", lambda: self.pasta / "inst.exe")
+        p.start()
+        self.addCleanup(p.stop)
+        self.admin = User.objects.create_superuser("admin", password="x")
+        self.client.force_login(self.admin)
+        self.ag = Agente.objects.create(cliente=Cliente.objects.create(nome="Xapada", chave="XAP-01"))
+
+    def test_envio_e_download_com_configuracao(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from .cadastros import MARCADOR_CONFIG
+        url = reverse("cad_agente_pacote", args=[self.ag.pk])
+        self.assertEqual(self.client.get(url)["Content-Type"], "application/zip")  # sem .exe: zip
+        r = self.client.post(reverse("cad_configuracoes"), {
+            "acao": "instalador", "exe": SimpleUploadedFile("x.exe", b"nada")}, follow=True)
+        self.assertContains(r, "não é o instalador")
+        self.client.post(reverse("cad_configuracoes"), {
+            "acao": "instalador", "exe": SimpleUploadedFile("i.exe", b"MZ" + b"\0" * 50)})
+        r = self.client.get(url)
+        self.assertIn('filename="E-Monitor-Agente-xap-01.exe"', r["Content-Disposition"])
+        corpo = r.content
+        self.assertTrue(corpo.startswith(b"MZ"))
+        ini = corpo.split(MARCADOR_CONFIG, 1)[1].decode()
+        self.assertIn(f"token = {self.ag.token}", ini)
+        self.assertIn("url = http://testserver", ini)
+        self.assertEqual(self.client.get(url + "?formato=zip")["Content-Type"], "application/zip")
+        self.assertContains(self.client.get(reverse("cad_agente", args=[self.ag.pk])), "Baixar instalador (.exe)")

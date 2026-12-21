@@ -14,3 +14,6 @@ dist/
 masterseg-agente.exe
 plataforma/db.sqlite3*
 *.sqlite3.bak*
+MasterSeg-Agente-Instalador.exe
+plataforma/instalador/
+E-Monitor-Agente-Instalador.exe

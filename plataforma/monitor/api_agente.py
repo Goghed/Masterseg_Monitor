@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import Agente, Equipamento
+from .models import Agente, Equipamento, FotoCamera
 from .servicos import processar_relatorio, registrar_evento_dispositivo
 
 log = logging.getLogger("monitor")
@@ -123,3 +123,23 @@ def eventos(request):
             registrar_evento_dispositivo(eq, ev)
             n += 1
     return JsonResponse({"ok": True, "registrados": n})
+
+
+FOTO_MAX = 600 * 1024
+
+
+@csrf_exempt
+@require_POST
+@autenticar_agente
+def foto(request, pk):
+    """Foto atual da câmera (JPEG no corpo). Guarda só a última de cada câmera."""
+    eq = Equipamento.objects.filter(pk=pk, cliente=request.agente.cliente).first()
+    if not eq:
+        return JsonResponse({"erro": "Equipamento não encontrado"}, status=404)
+    if len(request.body) > FOTO_MAX:
+        return JsonResponse({"erro": "Foto maior que 600 KB"}, status=413)
+    if request.body[:2] != b"\xff\xd8":
+        return JsonResponse({"erro": "A foto precisa ser JPEG"}, status=400)
+    FotoCamera.objects.update_or_create(equipamento=eq, defaults={
+        "imagem": request.body, "capturada_em": timezone.now()})
+    return JsonResponse({"ok": True})

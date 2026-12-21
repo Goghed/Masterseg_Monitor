@@ -79,6 +79,29 @@ class Driver:
         Retorna None quando o driver não tem nada rápido para ler."""
         return None
 
+    # Foto da câmera para o card (ajuda o técnico a achar o local). JPEG pequeno.
+    FOTO_MAX = 600 * 1024
+
+    def foto(self):
+        """Bytes de um JPEG da imagem atual, ou None se o driver não tira foto."""
+        return None
+
+    def _primeiro_jpeg(self, caminhos):
+        ultimo = None
+        for caminho in caminhos:
+            try:
+                r = self.get(caminho)
+            except SenhaRecusada:
+                raise
+            except ErroDriver as exc:
+                ultimo = exc
+                continue
+            if r.content[:2] == b"\xff\xd8" and len(r.content) <= self.FOTO_MAX:
+                return r.content
+        if ultimo:
+            raise ultimo
+        return None
+
     def reiniciar(self):
         raise ErroDriver("reinício remoto não suportado por este driver")
 

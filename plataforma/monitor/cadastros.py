@@ -2,6 +2,8 @@
 admin do Django. Só para usuários com "Pode editar cadastros" (is_staff)."""
 import io
 import zipfile
+from datetime import datetime
+from datetime import timezone as dt_timezone
 from functools import wraps
 from pathlib import Path
 
@@ -23,7 +25,8 @@ from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
 from .forms import AgenteForm, ClienteForm, EquipamentoForm, LinkWANFormSet, UsuarioForm, criar_lote
-from .models import Agente, Cliente, Equipamento, Status, gerar_token
+from . import licenca
+from .models import Agente, Cliente, Configuracao, Equipamento, Licenca, Status, gerar_token
 
 POR_PAGINA = 50
 
@@ -168,6 +171,8 @@ def cliente_form(request, pk=None):
                 "subtitulo": obj.chave if obj else "",
                 "secoes": _secoes(form, SECOES_CLIENTE), "voltar": reverse("cad_clientes"),
                 "rotulo_salvar": "Salvar dados do cliente" if obj else "Criar cliente e cadastrar equipamentos"}
+    if not obj and request.method == "GET":
+        contexto["aviso"] = licenca.bloqueio_clientes()
     if obj:
         contexto["excluir_url"] = reverse("cad_cliente_excluir", args=[obj.pk])
         contexto["agentes"] = obj.agentes.order_by("nome")
@@ -278,7 +283,18 @@ def agente_form(request, pk=None):
             ("Em execução desde", _data(obj.iniciado_em)),
         ]
         contexto["n_equip"] = obj.equipamentos.count()
+        contexto["instalador_exe"] = caminho_instalador_exe().exists()
     return render(request, "monitor/cadastros/agente_form.html", contexto)
+
+
+# Instalador .exe (agente/instalador.py compilado): a plataforma cola o agente.ini
+# do cliente no fim do arquivo, depois deste marcador.
+MARCADOR_CONFIG = b"\n#MASTERSEG-CONFIG-1#\n"
+INSTALADOR_MAX = 80 * 1024 * 1024
+
+
+def caminho_instalador_exe():
+    return Path(settings.BASE_DIR) / "instalador" / "E-Monitor-Agente-Instalador.exe"
 
 
 # Arquivos do pacote Windows: (caminho na pasta do agente, caminho dentro do zip).
@@ -304,9 +320,20 @@ def _crlf(dados):
 
 @staff
 def agente_pacote(request, pk):
-    """Zip com o agente para Windows e o agente.ini deste agente já preenchido:
-    no cliente é só extrair e rodar o instalar.bat."""
+    """Instalador do agente com o agente.ini deste agente já dentro.
+    Com o .exe enviado em Configurações: um arquivo só, é só dar dois cliques.
+    Sem ele (ou com ?formato=zip): zip com o agente e o instalar.bat."""
     agente = get_object_or_404(Agente.objects.select_related("cliente"), pk=pk)
+    exe = caminho_instalador_exe()
+    if exe.exists() and request.GET.get("formato") != "zip":
+        ini = (f"; Gerado pela plataforma em {_data(timezone.now())} para {agente.nome} ({agente.cliente.chave}).\n"
+               + _agente_ini(request, agente))
+        resposta = HttpResponse(exe.read_bytes() + MARCADOR_CONFIG + ini.encode("utf-8"),
+                                content_type="application/vnd.microsoft.portable-executable")
+        nome = f"E-Monitor-Agente-{slugify(agente.cliente.chave) or agente.pk}.exe"
+        resposta["Content-Disposition"] = f'attachment; filename="{nome}"'
+        resposta["Cache-Control"] = "no-store"
+        return resposta
     pasta = Path(settings.MONITOR["PASTA_AGENTE"])
     if not (pasta / "agente.py").exists():
         raise Http404(f"Código do agente não encontrado em {pasta}.")
@@ -316,7 +343,7 @@ def agente_pacote(request, pk):
     if (pasta / "windows" / "masterseg-agente.exe").exists():
         arquivos.append(("windows/masterseg-agente.exe", "masterseg-agente.exe"))
 
-    nome = f"masterseg-agente-{slugify(agente.cliente.chave)}"
+    nome = f"e-monitor-agente-{slugify(agente.cliente.chave)}"
     ini = (f"; Gerado pela plataforma em {_data(timezone.now())} para {agente.nome} ({agente.cliente.chave}).\n"
            "; Guarde com cuidado: o token da acesso ao cadastro deste cliente.\n"
            + _agente_ini(request, agente))
@@ -420,7 +447,8 @@ def equipamento_form(request, pk=None):
                 "titulo": obj.nome if obj else "Novo equipamento",
                 "subtitulo": f"{cliente.chave} · {cliente.nome}" if cliente else "",
                 "aviso": (f"Copiando a configuração de “{origem.nome}” ({origem.ip}), inclusive usuário e "
-                          "senha. Informe o nome e o IP do novo equipamento.") if origem else "",
+                          "senha. Informe o nome e o IP do novo equipamento.") if origem else (
+                    licenca.bloqueio_equipamentos() if not obj and request.method == "GET" else ""),
                 "secoes": _secoes(form, definicao), "salvar_outro": True,
                 "tem_links": bool(obj and obj.links.exists()),
                 "interfaces_roteador": (obj.detalhes or {}).get("interfaces") or [] if obj else [],
@@ -522,3 +550,66 @@ def usuario_excluir(request, pk):
         return redirect("cad_usuarios")
     return _excluir(request, aba="usuarios", objeto=obj, tipo="usuário", voltar=reverse("cad_usuarios"),
                     alternativa="Para só bloquear o acesso, desmarque “Ativo” no cadastro.")
+
+
+# ---------------------------------------------------------------- configurações e licença
+@staff
+def configuracoes(request):
+    config = Configuracao.atual()
+    if request.method == "POST":
+        acao = request.POST.get("acao")
+        if acao == "ativar":
+            try:
+                lic = licenca.ativar(request.POST.get("chave", ""), request.user.get_username())
+            except licenca.LicencaInvalida as exc:
+                messages.error(request, str(exc))
+            else:
+                messages.success(request, f"Licença {lic.codigo} ativada: {_qtd(lic.clientes, 'cliente liberado', 'clientes liberados')}.")
+        elif acao == "empresa":
+            config.empresa = request.POST.get("empresa", "").strip()[:150]
+            config.save(update_fields=["empresa"])
+            messages.success(request, "Dados da empresa salvos.")
+        elif acao == "instalador" and request.user.is_superuser:
+            arquivo = request.FILES.get("exe")
+            if not arquivo or arquivo.size > INSTALADOR_MAX:
+                messages.error(request, "Escolha o E-Monitor-Agente-Instalador.exe (até 80 MB).")
+            else:
+                dados = arquivo.read()
+                if dados[:2] != b"MZ" or MARCADOR_CONFIG in dados:
+                    messages.error(request, "Esse arquivo não é o instalador gerado pelo gerar_instalador.bat.")
+                else:
+                    destino = caminho_instalador_exe()
+                    destino.parent.mkdir(parents=True, exist_ok=True)
+                    temp = destino.with_suffix(".tmp")
+                    temp.write_bytes(dados)
+                    temp.replace(destino)
+                    messages.success(request, "Instalador do agente atualizado. O link “Instalador” de cada agente "
+                                              "já baixa o .exe novo.")
+        elif acao == "remover" and request.user.is_superuser:
+            lic = Licenca.objects.filter(pk=request.POST.get("licenca")).first()
+            if lic:
+                lic.delete()
+                messages.warning(request, f"Licença {lic.codigo} removida desta instalação.")
+        return redirect("cad_configuracoes")
+
+    s = licenca.situacao()
+    pct = lambda usados, limite: min(100, round(100 * usados / limite)) if limite else 0
+    return render(request, "monitor/cadastros/configuracoes.html", {
+        "aba": "configuracoes", "config": config, "s": s,
+        "pct_clientes": pct(s["clientes_usados"], s["clientes_limite"]),
+        "pct_equip": pct(s["equipamentos_usados"], s["equipamentos_limite"]),
+        "excedido": s["clientes_usados"] > s["clientes_limite"] or (
+            s["equipamentos_limite"] is not None and s["equipamentos_usados"] > s["equipamentos_limite"]),
+        "licencas": Licenca.objects.all(), "demo_clientes": licenca.DEMO_CLIENTES,
+        "instalador": _info_instalador(),
+        "demo_equip": licenca.DEMO_EQUIPAMENTOS,
+    })
+
+
+def _info_instalador():
+    exe = caminho_instalador_exe()
+    if not exe.exists():
+        return None
+    st = exe.stat()
+    return {"tamanho_mb": round(st.st_size / 1024 / 1024, 1),
+            "enviado_em": _data(datetime.fromtimestamp(st.st_mtime, tz=dt_timezone.utc))}

@@ -154,6 +154,10 @@ class DahuaCGI(Driver):
             })
         return hdds
 
+    def foto(self):
+        return self._primeiro_jpeg(["/cgi-bin/snapshot.cgi?channel=1&subtype=1",
+                                    "/cgi-bin/snapshot.cgi?channel=1"])
+
     def reiniciar(self):
         self.get("/cgi-bin/magicBox.cgi?action=reboot")
         return True

@@ -1,4 +1,4 @@
-"""Configurações da plataforma MasterSeg Monitor.
+"""Configurações da plataforma E-Monitor.
 
 Tudo que muda entre ambientes vem de variáveis de ambiente (veja .env.exemplo).
 """

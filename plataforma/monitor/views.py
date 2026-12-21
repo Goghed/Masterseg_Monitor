@@ -4,14 +4,15 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.db.models import Count, Q
+from django.db.models import Avg, Count, Max, Q, Sum
 from django.db.models.functions import TruncDate
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 
-from .models import GRAVIDADE_STATUS, Agente, Cliente, Equipamento, Evento, Metrica, MetricaLink, Status
+from .models import (GRAVIDADE_STATUS, Agente, Cliente, Equipamento, Evento, FotoCamera, Metrica, MetricaLink,
+                     Status)
 from .servicos import verificar_agentes
 from .triagem import processar_pendentes_ia
 
@@ -57,6 +58,7 @@ def _evento_json(e):
         "criado_em": e.criado_em.isoformat(),
         "ultima_ocorrencia": e.ultima_ocorrencia.isoformat(), "ocorrencias": e.ocorrencias,
         "resolvido": e.resolvido_em is not None,
+        "resolvido_em": _iso(e.resolvido_em),
         "problema": e.e_problema,
         "decisao": e.decisao, "decisao_label": e.get_decisao_display(),
         "prioridade": e.prioridade, "justificativa": e.justificativa,
@@ -64,6 +66,30 @@ def _evento_json(e):
         "cliente": {"nome": e.cliente.nome, "chave": e.cliente.chave},
         "equipamento": e.equipamento.nome if e.equipamento_id else None,
     }
+
+
+def _chave_evento(e):
+    if e.equipamento_id:
+        return ("equipamento", e.equipamento_id)
+    if e.tipo in (Evento.Tipo.AGENTE_OFFLINE, Evento.Tipo.AGENTE_ONLINE):
+        return ("agente",)
+    return ("tipo", e.tipo, e.referencia)
+
+
+def _eventos_unicos(eventos, limite=30):
+    """Um item por equipamento no feed do cliente: o problema em aberto (ou o mais
+    recente); "voltou" não aparece à parte, o próprio problema mostra que normalizou."""
+    grupos = {}
+    for e in eventos:
+        grupos.setdefault(_chave_evento(e), []).append(e)
+    escolhidos = []
+    for lista in grupos.values():
+        problemas = [e for e in lista if e.e_problema]
+        abertos = [e for e in problemas if e.resolvido_em is None]
+        escolhidos.append((abertos or problemas or lista)[0])
+    escolhidos.sort(key=lambda e: e.ultima_ocorrencia, reverse=True)
+    escolhidos.sort(key=lambda e: not (e.e_problema and e.resolvido_em is None))
+    return escolhidos[:limite]
 
 
 # Primeira versão do agente que obedece a comandos da plataforma.
@@ -275,8 +301,26 @@ def api_cliente(request, chave):
         r["equipamento_id"]: r for r in Metrica.objects
         .filter(equipamento__cliente=cli, ts__gte=agora - timedelta(hours=24))
         .values("equipamento_id")
-        .annotate(total=Count("id"), on=Count("id", filter=Q(online=True)))
+        .annotate(total=Count("id"), on=Count("id", filter=Q(online=True)),
+                  lat_media=Avg("latencia_ms", filter=Q(online=True)),
+                  lat_max=Max("latencia_ms", filter=Q(online=True)),
+                  perda_media=Avg("perda_pct", filter=Q(online=True)))
     }
+    quedas = dict(Evento.objects.filter(cliente=cli, tipo=Evento.Tipo.EQUIP_OFFLINE,
+                                        ultima_ocorrencia__gte=agora - timedelta(hours=24))
+                  .values("equipamento_id").annotate(n=Sum("ocorrencias")).values_list("equipamento_id", "n"))
+
+    fotos = dict(FotoCamera.objects.filter(equipamento__cliente=cli).values_list("equipamento_id", "capturada_em"))
+
+    def desempenho_json(e):
+        """Resumo das últimas 24 h, para o rodapé do card do equipamento."""
+        d = disponib.get(e.pk)
+        if not d or not d["total"]:
+            return None
+        arred = lambda v: round(v, 1) if v is not None else None
+        return {"disponibilidade": round(100 * d["on"] / d["total"], 1), "latencia_media": arred(d["lat_media"]),
+                "latencia_max": arred(d["lat_max"]), "perda_media": arred(d["perda_media"]),
+                "quedas": quedas.get(e.pk, 0)}
 
     def links_json(e):
         saida = []
@@ -325,6 +369,8 @@ def api_cliente(request, chave):
             "incidente": incidente_json(incidentes.get(e.pk)),
             "sparkline": linhas.get(e.pk, [])[-60:],
             "disponibilidade_24h": round(100 * d["on"] / d["total"], 1) if d and d["total"] else None,
+            "desempenho": desempenho_json(e),
+            "foto_em": fotos[e.pk].isoformat() if e.pk in fotos else None,
         }
 
     secoes = []
@@ -340,7 +386,7 @@ def api_cliente(request, chave):
 
     agentes = [_agente_json(a) for a in cli.agentes.all() if a.ativo]
 
-    eventos = Evento.objects.filter(cliente=cli).select_related("cliente", "equipamento")[:30]
+    eventos = _eventos_unicos(Evento.objects.filter(cliente=cli).select_related("cliente", "equipamento")[:400])
     contagem = Counter(e.status for e in eqs)
     return JsonResponse({
         "agora": agora.isoformat(),
@@ -387,3 +433,11 @@ def api_agente_comando(request, pk):
     Agente.objects.filter(pk=pk).update(comando=comando, comando_pedido_em=timezone.now(),
                                         comando_pedido_por=request.user.get_username())
     return JsonResponse({"ok": True})
+
+
+@login_required
+def foto_camera(request, pk):
+    foto = get_object_or_404(FotoCamera, pk=pk)
+    resp = HttpResponse(bytes(foto.imagem), content_type="image/jpeg")
+    resp["Cache-Control"] = "private, max-age=86400"  # a URL muda (?t=) quando chega foto nova
+    return resp

@@ -1,5 +1,5 @@
 ﻿<#
-  MasterSeg Agente - instalador para Windows 10/11 e Windows Server 2016+
+  E-Monitor Agente - instalador para Windows 10/11 e Windows Server 2016+
 
   Uso (o instalar.bat faz isso por você, já como administrador):
     powershell -ExecutionPolicy Bypass -File instalar.ps1 -Url https://monitor.seudominio.com.br -Token SEU_TOKEN
@@ -222,7 +222,7 @@ $config = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoing
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 $quem = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
 Register-ScheduledTask -TaskName $Tarefa -Action $acao -Trigger @($aoIniciar, $vigia) -Settings $config `
-    -Principal $quem -Description "Monitoramento de equipamentos MasterSeg" -Force | Out-Null
+    -Principal $quem -Description "E-Monitor: monitoramento de equipamentos" -Force | Out-Null
 Start-ScheduledTask -TaskName $Tarefa
 
 Start-Sleep -Seconds 3

@@ -33,6 +33,15 @@ class ClienteForm(forms.ModelForm):
                   "gold", "portaria_remota", "ativo", "observacoes"]
         widgets = {"observacoes": forms.Textarea(attrs={"rows": 4})}
 
+    def clean(self):
+        dados = super().clean()
+        # Cliente novo, ou inativo sendo reativado, ocupa uma licença.
+        if dados.get("ativo") and not (self.instance.pk and self.instance.ativo):
+            from .licenca import bloqueio_clientes
+            if msg := bloqueio_clientes():
+                raise forms.ValidationError(msg)
+        return dados
+
 
 class AgenteForm(forms.ModelForm):
     class Meta:
@@ -113,6 +122,17 @@ class EquipamentoForm(forms.ModelForm):
                 str(pk): str(cid) for pk, cid in pais.values_list("pk", "cliente_id")}
 
     def clean(self):
+        dados = self._clean_campos()
+        # Licença: na demonstração, só 3 equipamentos (novos, ou inativos sendo reativados).
+        novos = (len(self.lote) or 1) if not self.instance.pk else int(
+            not self.instance.ativo or not self.instance.cliente.ativo)
+        if dados.get("ativo") and novos and not self.errors:
+            from .licenca import bloqueio_equipamentos
+            if msg := bloqueio_equipamentos(novos):
+                raise forms.ValidationError(msg)
+        return dados
+
+    def _clean_campos(self):
         dados = super().clean()
         cliente = dados.get("cliente")
         if cliente:

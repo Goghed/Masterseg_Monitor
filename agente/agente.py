@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MasterSeg Agente — testa os equipamentos da rede do cliente e reporta à plataforma.
+"""E-Monitor Agente — testa os equipamentos da rede do cliente e reporta à plataforma.
 
 Uso:
   python agente.py                         roda continuamente (serviço)
@@ -32,7 +32,7 @@ from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
 from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.13"
+VERSAO = "1.0.14"
 log = logging.getLogger("agente")
 
 
@@ -47,6 +47,8 @@ class Agente:
         # Depois de uma senha recusada, espera isto antes de tentar a MESMA senha de novo.
         # Câmeras Intelbras/Dahua/Hikvision bloqueiam o usuário após poucas tentativas erradas.
         self.espera_senha_s = cfg.getint("agente", "espera_senha_recusada_segundos", fallback=1800)
+        # Foto das câmeras para o card da plataforma (0 desliga).
+        self.foto_s = cfg.getint("agente", "foto_camera_segundos", fallback=3600)
 
         self.http = requests.Session()
         self.http.headers.update({
@@ -209,7 +211,36 @@ class Agente:
                                          "portas_testadas": teste["portas"]}
             except Exception:  # noqa: BLE001 — um equipamento nunca derruba o ciclo
                 log.exception("%s: erro inesperado na coleta", eq["nome"])
+
+        if teste["online"] and eq.get("categoria") == "camera" and self.foto_s > 0:
+            self._foto(eq, st, driver)
         return resultado
+
+    def _foto(self, eq, st, driver):
+        """Foto da câmera, de hora em hora (espalhadas, para não subir todas juntas)."""
+        agora = time.monotonic()
+        st.setdefault("foto_em", agora + (0 if self.modo_unico else random.uniform(0, 600)) - self.foto_s)
+        if agora - st["foto_em"] < self.foto_s:
+            return
+        st["foto_em"] = agora
+        try:
+            jpeg = driver.foto()
+        except SenhaRecusada:
+            st["foto_em"] = agora + self.espera_senha_s  # não insiste com a senha errada
+            return
+        except ErroDriver as exc:
+            st["foto_em"] = agora - self.foto_s + 1800  # tenta de novo em 30 min
+            log.info("%s (%s): sem foto: %s", eq["nome"], eq["ip"], exc)
+            return
+        if not jpeg:
+            return
+        try:
+            r = self.http.post(f"{self.url}/api/agente/foto/{eq['id']}/", data=jpeg,
+                               headers={"Content-Type": "image/jpeg"}, timeout=60)
+            r.raise_for_status()
+        except requests.RequestException as exc:
+            st["foto_em"] = agora - self.foto_s + 1800
+            log.warning("%s: foto não chegou na plataforma: %s", eq["nome"], exc)
 
     def ciclo(self):
         if not self.equipamentos or time.monotonic() - self.config_em > self.recarregar_config_s:
@@ -267,7 +298,7 @@ class Agente:
             return None
 
     def rodar(self):
-        log.info("MasterSeg Agente %s iniciando, plataforma %s", VERSAO, self.url)
+        log.info("E-Monitor Agente %s iniciando, plataforma %s", VERSAO, self.url)
         threading.Thread(target=self.sinal_de_vida, daemon=True, name="sinal-de-vida").start()
         while not self.parar.is_set():
             inicio = time.monotonic()
@@ -318,7 +349,7 @@ def pasta_do_agente():
 
 
 def main():
-    p = argparse.ArgumentParser(description="MasterSeg Agente")
+    p = argparse.ArgumentParser(description="E-Monitor Agente")
     p.add_argument("--config", default=os.path.join(pasta_do_agente(), "agente.ini"))
     p.add_argument("--supervisionado", action="store_true",
                    help="roda sob um supervisor (tarefa agendada, NSSM, systemd): no reinício pedido "

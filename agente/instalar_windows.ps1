@@ -1,5 +1,5 @@
 ﻿<#
-  MasterSeg Agente: instala como serviço do Windows (NSSM).
+  E-Monitor Agente: instala como serviço do Windows (NSSM).
 
   O serviço "MasterSeg Agente" inicia junto com o Windows, volta sozinho se cair
   e atende ao botão "Reiniciar" da plataforma. Log em .\logs\agente.log.
@@ -133,7 +133,7 @@ if ($existe) {
 Nssm set $Servico AppParameters "`"$(Join-Path $Pasta 'agente.py')`""
 Nssm set $Servico AppDirectory $Pasta
 Nssm set $Servico DisplayName "MasterSeg Agente"
-Nssm set $Servico Description "Testa os equipamentos do cliente e reporta para a plataforma MasterSeg Monitor."
+Nssm set $Servico Description "Testa os equipamentos do cliente e reporta para a plataforma E-Monitor."
 Nssm set $Servico Start SERVICE_AUTO_START
 # Avisa o agente que há supervisor: no "Reiniciar" ele só sai e o NSSM sobe de novo.
 Nssm set $Servico AppEnvironmentExtra "MASTERSEG_SUPERVISOR=1" "PYTHONIOENCODING=utf-8" "PYTHONUNBUFFERED=1"
