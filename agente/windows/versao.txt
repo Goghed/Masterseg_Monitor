@@ -1,14 +1,14 @@
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 0, 14, 0), prodvers=(1, 0, 14, 0)),
+  ffi=FixedFileInfo(filevers=(1, 0, 15, 0), prodvers=(1, 0, 15, 0)),
   kids=[
     StringFileInfo([StringTable('041604B0', [
       StringStruct('CompanyName', 'MasterSeg'),
       StringStruct('FileDescription', 'E-Monitor Agente - instalador'),
-      StringStruct('FileVersion', '1.0.14'),
+      StringStruct('FileVersion', '1.0.15'),
       StringStruct('InternalName', 'e-monitor-agente'),
       StringStruct('OriginalFilename', 'E-Monitor-Agente-Instalador.exe'),
       StringStruct('ProductName', 'E-Monitor'),
-      StringStruct('ProductVersion', '1.0.14')])]),
+      StringStruct('ProductVersion', '1.0.15')])]),
     VarFileInfo([VarStruct('Translation', [0x0416, 1200])])
   ]
 )

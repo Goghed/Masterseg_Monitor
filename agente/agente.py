@@ -32,7 +32,7 @@ from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
 from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.14"
+VERSAO = "1.0.15"
 log = logging.getLogger("agente")
 
 
@@ -213,27 +213,31 @@ class Agente:
                 log.exception("%s: erro inesperado na coleta", eq["nome"])
 
         if teste["online"] and eq.get("categoria") == "camera" and self.foto_s > 0:
-            self._foto(eq, st, driver)
+            erro = self._foto(eq, st, driver)
+            if erro is not False:  # houve tentativa: mostra no card por que não há foto (ou limpa)
+                resultado["detalhes"] = {**resultado.get("detalhes", {}), "foto_erro": erro}
         return resultado
 
     def _foto(self, eq, st, driver):
-        """Foto da câmera, de hora em hora (espalhadas, para não subir todas juntas)."""
+        """Foto da câmera, de hora em hora (espalhadas nos primeiros 2 min, para não subirem
+        todas juntas). Retorna False se não era hora, None se enviou, ou o motivo da falha."""
         agora = time.monotonic()
-        st.setdefault("foto_em", agora + (0 if self.modo_unico else random.uniform(0, 600)) - self.foto_s)
+        st.setdefault("foto_em", agora + (0 if self.modo_unico else random.uniform(0, 120)) - self.foto_s)
         if agora - st["foto_em"] < self.foto_s:
-            return
+            return False
         st["foto_em"] = agora
         try:
             jpeg = driver.foto()
-        except SenhaRecusada:
-            st["foto_em"] = agora + self.espera_senha_s  # não insiste com a senha errada
-            return
+        except SenhaRecusada as exc:
+            st["foto_em"] = agora + self.espera_senha_s - self.foto_s  # não insiste com a senha errada
+            return f"Senha recusada pela câmera ({exc})"
         except ErroDriver as exc:
             st["foto_em"] = agora - self.foto_s + 1800  # tenta de novo em 30 min
             log.info("%s (%s): sem foto: %s", eq["nome"], eq["ip"], exc)
-            return
+            return f"A câmera não entregou a foto: {exc}"
         if not jpeg:
-            return
+            return (f"O driver {driver.nome} não tira foto. Escolha o fabricante Hikvision ou Intelbras/Dahua "
+                    "no cadastro e informe usuário e senha")
         try:
             r = self.http.post(f"{self.url}/api/agente/foto/{eq['id']}/", data=jpeg,
                                headers={"Content-Type": "image/jpeg"}, timeout=60)
@@ -241,6 +245,8 @@ class Agente:
         except requests.RequestException as exc:
             st["foto_em"] = agora - self.foto_s + 1800
             log.warning("%s: foto não chegou na plataforma: %s", eq["nome"], exc)
+            return f"A foto não chegou na plataforma: {exc.__class__.__name__}"
+        return None
 
     def ciclo(self):
         if not self.equipamentos or time.monotonic() - self.config_em > self.recarregar_config_s:

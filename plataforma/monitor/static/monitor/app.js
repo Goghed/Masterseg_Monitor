@@ -422,8 +422,8 @@
     ];
     if (compacto) {
       return `<p class="desemp-linha" data-nota="${nota}" title="Desempenho na rede nas últimas 24 h: ${
-        itens.map(([k, v]) => `${k} ${v}`).join(", ")}"><b>${rotulo}</b><span>${esc(itens[0][1])}</span><span>${
-        esc(itens[1][1])}</span><span>${d.quedas} queda${d.quedas === 1 ? "" : "s"}</span></p>`;
+        itens.map(([k, v]) => `${k} ${v}`).join(", ")}"><b>${rotulo}</b><span>${esc(
+        [itens[0][1], itens[1][1], `${d.quedas} queda${d.quedas === 1 ? "" : "s"}`].join(" · "))}</span></p>`;
     }
     return `<div class="desemp" data-nota="${nota}">
       <p class="desemp-tit">Desempenho na rede · 24 h <b>${rotulo}</b></p>
@@ -713,7 +713,9 @@
     ];
     const foto = e.foto_em ? `<a class="cam-foto" href="/api/equipamento/${e.id}/foto.jpg?t=${encodeURIComponent(e.foto_em)}"
         target="_blank" rel="noopener" title="Foto de ${esc(fmtData(e.foto_em))} ${esc(fmtHora(e.foto_em))}. Clique para ampliar">
-        <img src="/api/equipamento/${e.id}/foto.jpg?t=${encodeURIComponent(e.foto_em)}" alt="Local da câmera ${esc(e.nome)}" loading="lazy"></a>` : "";
+        <img src="/api/equipamento/${e.id}/foto.jpg?t=${encodeURIComponent(e.foto_em)}" alt="Local da câmera ${esc(e.nome)}" loading="lazy"></a>`
+      : `<p class="cam-foto cam-sem-foto" title="${esc(det.foto_erro || "")}">${esc(det.foto_erro
+        ? `Sem foto: ${det.foto_erro}` : "Foto da câmera ainda não recebida (agente 1.0.15 ou mais novo envia a cada hora)")}</p>`;
     return `<article class="cam" data-st="${e.status}"${e.incidente && e.incidente.chamar_tecnico ? ' data-tecnico="true"' : ""}>
       ${foto}
       <p class="cam-nome"><i class="st st-${e.status}"></i>${esc(e.nome)}</p>
