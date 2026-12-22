@@ -7,8 +7,19 @@
     <p class="bloco-resumo">Empresas que usam a plataforma para monitorar os clientes delas. Só você vê esta página.
       Quem se cadastra pela <a href="/" target="_blank">página inicial</a> aparece aqui na versão grátis; para liberar mais clientes, abra a conta e use <b>Liberar clientes</b>.</p>
   </div>
-  <a class="cad-botao cad-botao-forte" href="{% url 'plat_conta_nova' %}">Nova conta</a>
+  <div class="plat-acesso">
+    <form method="post" action="{% url 'plat_acessar' %}" class="plat-acesso-id">{% csrf_token %}
+      <label for="acesso-codigo">Acessar plataforma</label>
+      <input id="acesso-codigo" name="codigo" required class="mono" placeholder="ID da conta (ex.: H2L9-2ESF-PFZF)"
+             autocomplete="off" spellcheck="false" list="acesso-ids">
+      <datalist id="acesso-ids">{% for l in linhas %}{% if not l.conta.principal %}<option value="{{ l.conta.codigo }}">{{ l.conta.nome }}</option>{% endif %}{% endfor %}</datalist>
+      <button class="cad-botao" type="submit">Acessar</button>
+    </form>
+    <form method="post" action="{% url 'plat_minha' %}">{% csrf_token %}
+      <button class="cad-botao cad-botao-forte" type="submit">Acessar minha plataforma</button></form>
+  </div>
 </div>
+<p class="plat-nova"><a class="cad-link" href="{% url 'plat_conta_nova' %}">+ Nova conta</a></p>
 
 <section class="indicadores painel plat-kpis" aria-label="Resumo">
   <div class="ind"><p class="ind-valor">{{ kpis.contas }}</p><p class="ind-rotulo">Contas de clientes{% if kpis.novas_site %}
@@ -23,7 +34,7 @@
 
 <div class="cad-tabela-caixa">
   <table class="cad-tabela plat-contas">
-    <thead><tr><th>Conta</th><th>Clientes</th><th>Equipamentos</th><th>Agentes</th><th>Instalações pendentes</th><th>Mensalidade</th><th></th></tr></thead>
+    <thead><tr><th>Conta <span class="cad-sub">ID de acesso</span></th><th>Clientes</th><th>Equipamentos</th><th>Agentes</th><th>Instalações pendentes</th><th>Mensalidade</th><th></th></tr></thead>
     <tbody>
     {% for l in linhas %}
       <tr data-href="{% url 'plat_conta' l.conta.pk %}"{% if not l.conta.ativa %} class="inativo"{% endif %}>

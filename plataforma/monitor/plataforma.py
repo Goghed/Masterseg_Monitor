@@ -306,6 +306,36 @@ def entrar_conta(request, pk):
     return redirect(request.POST.get("ir") if request.POST.get("ir") in ("cad_clientes", "agentes") else "dashboard")
 
 
+def _so_letras(codigo):
+    return "".join(ch for ch in (codigo or "").upper() if ch.isalnum())
+
+
+@require_POST
+@dono
+def acessar(request):
+    """"Acessar plataforma": entra na conta do cliente pelo ID (código da conta)."""
+    procurado = _so_letras(request.POST.get("codigo"))
+    conta = next((c for c in Conta.objects.only("pk", "codigo", "principal", "nome")
+                  if procurado and _so_letras(c.codigo) == procurado), None)
+    if not conta:
+        messages.error(request, f"Nenhuma conta com o ID “{request.POST.get('codigo', '').strip()}”. "
+                                "Confira o ID na lista abaixo.")
+        return redirect("plataforma")
+    if conta.principal:
+        request.session.pop(SESSAO_CONTA, None)
+    else:
+        request.session[SESSAO_CONTA] = conta.pk
+    return redirect("dashboard")
+
+
+@require_POST
+@dono
+def minha_plataforma(request):
+    """"Acessar minha plataforma": sai da conta de cliente e abre o monitoramento do dono."""
+    request.session.pop(SESSAO_CONTA, None)
+    return redirect("dashboard")
+
+
 @require_POST
 @login_required
 def voltar_conta(request):

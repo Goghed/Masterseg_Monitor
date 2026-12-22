@@ -861,3 +861,11 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .tg-manual { margin-top: 16px; font-size: 14px; }
 .tg-manual summary { cursor: pointer; color: var(--acento); }
 .tg-manual[open] summary { margin-bottom: 8px; }
+/* Plataforma: acessar a conta de um cliente pelo ID */
+.plat-acesso { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; justify-content: flex-end; }
+.plat-acesso form { margin: 0; }
+.plat-acesso-id { display: grid; grid-template-columns: minmax(220px, 280px) auto; column-gap: 8px; row-gap: 4px; }
+.plat-acesso-id label { grid-column: 1 / -1; font-size: 13px; color: var(--texto-2); }
+.plat-acesso-id input { height: 38px; padding: 0 10px; font: inherit; color: var(--texto); background: var(--base); border: 1px solid var(--linha); border-radius: 8px; }
+.plat-acesso-id input:focus { outline: none; border-color: var(--acento); }
+.plat-nova { margin: -8px 0 14px; }

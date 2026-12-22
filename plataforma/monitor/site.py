@@ -12,10 +12,12 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.contrib.auth.models import User
+from django.contrib.auth.views import LoginView
 from django.contrib.auth.password_validation import validate_password
 from django.core.cache import cache
 from django.db import transaction
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
@@ -98,6 +100,18 @@ def _excedeu_limite(request):
     if Conta.objects.filter(origem="site", criada_em__date=hoje).count() >= LIMITE_POR_DIA:
         return True
     return cache.get(f"cadastro-ip:{_ip(request)}", 0) >= LIMITE_POR_IP_HORA
+
+
+class Entrar(LoginView):
+    """Login. O dono cai na lista de contas; os outros, no monitoramento."""
+    template_name = "monitor/login.html"
+
+    def get_success_url(self):
+        destino = self.get_redirect_url()
+        if destino:
+            return destino
+        from .contas import e_dono
+        return reverse("plataforma") if e_dono(self.request.user) else reverse("dashboard")
 
 
 @require_http_methods(["GET", "POST"])

@@ -37,10 +37,12 @@ urlpatterns = [
     path("plataforma/contas/<int:pk>/editar/", plataforma.conta_form, name="plat_conta_editar"),
     path("plataforma/contas/<int:pk>/entrar/", plataforma.entrar_conta, name="plat_entrar"),
     path("plataforma/voltar/", plataforma.voltar_conta, name="plat_voltar"),
+    path("plataforma/acessar/", plataforma.acessar, name="plat_acessar"),
+    path("plataforma/minha/", plataforma.minha_plataforma, name="plat_minha"),
     path("plataforma/agente/", plataforma.agente, name="plat_agente"),
     path("plataforma/licencas/", plataforma.gerador_licencas, name="gerador_licencas"),
     path("criar-conta/", site.criar_conta, name="criar_conta"),
-    path("entrar/", auth_views.LoginView.as_view(template_name="monitor/login.html"), name="login"),
+    path("entrar/", site.Entrar.as_view(), name="login"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
 
     path("api/busca/", views.api_busca, name="api_busca"),

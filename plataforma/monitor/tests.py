@@ -1023,7 +1023,7 @@ class SiteTest(TestCase):
         r = self.client.get("/")
         self.assertContains(r, "Começar grátis")
         self.assertContains(r, reverse("criar_conta"))
-        self.assertContains(self.client.get(reverse("login")), "Criar conta grátis")
+        self.assertNotContains(self.client.get(reverse("login")), "Criar conta grátis")
 
     def test_cadastro_cria_conta_gratis_e_entra(self):
         from .models import Conta
@@ -1080,3 +1080,32 @@ class SiteTest(TestCase):
             r = self.client.get(reverse("plataforma"))
         self.assertContains(r, "Segurança Norte")
         self.assertContains(r, "Nova · cadastro pelo site")
+
+    def test_dono_entra_na_lista_e_acessa_pelo_id(self):
+        from unittest import mock
+
+        from django.conf import settings
+
+        from .contas import SESSAO_CONTA
+        from .models import Conta
+        User.objects.create_user("edcarlos", password="Senha#forte1", is_staff=True, is_superuser=True)
+        User.objects.create_user("operador", password="Senha#forte1", is_staff=True)
+        revenda = Conta.objects.create(nome="Revenda Leste")
+        with mock.patch.object(settings, "MONITOR", {**settings.MONITOR, "DONOS": ["administrador", "edcarlos"]}):
+            r = self.client.post(reverse("login"), {"username": "edcarlos", "password": "Senha#forte1"})
+            self.assertRedirects(r, reverse("plataforma"))
+            r = self.client.get(reverse("plataforma"))
+            self.assertContains(r, "Acessar minha plataforma")
+            self.assertContains(r, revenda.codigo)
+            # ID digitado em minúsculas e sem traços também vale
+            r = self.client.post(reverse("plat_acessar"), {"codigo": revenda.codigo.lower().replace("-", "")})
+            self.assertRedirects(r, reverse("dashboard"))
+            self.assertEqual(self.client.session[SESSAO_CONTA], revenda.pk)
+            r = self.client.post(reverse("plat_acessar"), {"codigo": "XXXX"}, follow=True)
+            self.assertContains(r, "Nenhuma conta com o ID")
+            self.client.post(reverse("plat_minha"))
+            self.assertNotIn(SESSAO_CONTA, self.client.session)
+            self.client.logout()
+            r = self.client.post(reverse("login"), {"username": "operador", "password": "Senha#forte1"})
+            self.assertRedirects(r, reverse("dashboard"))
+            self.assertEqual(self.client.post(reverse("plat_acessar"), {"codigo": revenda.codigo}).status_code, 404)
