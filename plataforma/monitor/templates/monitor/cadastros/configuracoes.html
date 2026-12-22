@@ -59,6 +59,9 @@
     <section class="cad-secao tg" id="telegram">
       <legend>Avisos no Telegram
         {% if conta.telegram_pronto %}<span class="etiqueta tg-ligado">Ligado</span>{% elif conta.telegram_chat_id %}<span class="etiqueta">Pausado</span>{% endif %}</legend>
+      {% for m in messages %}{% if "telegram" in m.extra_tags %}
+      <p class="tg-msg" data-nivel="{{ m.level_tag }}" role="status">{{ m }}</p>
+      {% endif %}{% endfor %}
 
       {% if not conta.telegram_token_cifrado %}
       <ol class="tg-passos">

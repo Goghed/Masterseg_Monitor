@@ -615,6 +615,11 @@ def configuracoes(request):
     })
 
 
+def _aviso_tg(request, nivel, texto):
+    # Aparece dentro da seção do Telegram: a página volta rolada até ela.
+    messages.add_message(request, nivel, texto, extra_tags="telegram")
+
+
 def _acao_telegram(request, conta, acao):
     """Passo a passo do Telegram: token -> procurar conversas -> escolher -> teste."""
     from . import telegram
@@ -629,16 +634,16 @@ def _acao_telegram(request, conta, acao):
             campos = ["telegram_token_cifrado", "telegram_bot", "telegram_chat_id", "telegram_chat_nome",
                       "telegram_ativo"]
             request.session.pop("tg_conversas", None)
-            messages.success(request, f"Bot @{conta.telegram_bot} conectado. Agora mande um \"oi\" para ele no "
+            _aviso_tg(request, messages.SUCCESS, f"Bot @{conta.telegram_bot} conectado. Agora mande um \"oi\" para ele no "
                                       "Telegram (ou adicione ele no grupo) e clique em Procurar conversas.")
         elif acao == "telegram_procurar":
             conversas = telegram.procurar_conversas(conta.telegram_token)
             request.session["tg_conversas"] = conversas
             if conversas:
-                messages.success(request, f"{_qtd(len(conversas), 'conversa encontrada', 'conversas encontradas')}. "
+                _aviso_tg(request, messages.SUCCESS, f"{_qtd(len(conversas), 'conversa encontrada', 'conversas encontradas')}. "
                                           "Escolha para onde vão os avisos.")
             else:
-                messages.warning(request, f"Nenhuma conversa ainda. Abra o Telegram, procure @{conta.telegram_bot}, "
+                _aviso_tg(request, messages.WARNING, f"Nenhuma conversa ainda. Abra o Telegram, procure @{conta.telegram_bot}, "
                                           "clique em Iniciar e mande uma mensagem. Num grupo, adicione o bot e "
                                           "mande uma mensagem no grupo. Depois procure de novo.")
         elif acao == "telegram_escolher":
@@ -653,7 +658,7 @@ def _acao_telegram(request, conta, acao):
                 request.session.pop("tg_conversas", None)
                 telegram.enviar(conta, f"✅ <b>E-Monitor conectado</b>\nOs avisos de {telegram._e(conta.nome)} "
                                        "vão chegar aqui.")
-                messages.success(request, f"Avisos ligados para {conta.telegram_chat_nome}. "
+                _aviso_tg(request, messages.SUCCESS, f"Avisos ligados para {conta.telegram_chat_nome}. "
                                           "Mandamos uma mensagem de confirmação lá.")
         elif acao == "telegram_preferencias":
             avisos = request.POST.get("avisos")
@@ -663,10 +668,10 @@ def _acao_telegram(request, conta, acao):
             conta.telegram_ativo = bool(request.POST.get("ativo")) and bool(conta.telegram_chat_id)
             conta.telegram_site = request.build_absolute_uri("/")
             campos = ["telegram_avisos", "telegram_normalizou", "telegram_ativo", "telegram_site"]
-            messages.success(request, "Preferências do Telegram salvas.")
+            _aviso_tg(request, messages.SUCCESS, "Preferências do Telegram salvas.")
         elif acao == "telegram_teste":
             telegram.enviar(conta, "🔔 <b>Teste do E-Monitor</b>\nSe você está lendo isto, os avisos estão chegando.")
-            messages.success(request, f"Mensagem de teste enviada para {conta.telegram_chat_nome}.")
+            _aviso_tg(request, messages.SUCCESS, f"Mensagem de teste enviada para {conta.telegram_chat_nome}.")
         elif acao == "telegram_desconectar":
             conta.telegram_token = ""
             conta.telegram_bot = conta.telegram_chat_id = conta.telegram_chat_nome = ""
@@ -674,9 +679,9 @@ def _acao_telegram(request, conta, acao):
             campos = ["telegram_token_cifrado", "telegram_bot", "telegram_chat_id", "telegram_chat_nome",
                       "telegram_ativo"]
             request.session.pop("tg_conversas", None)
-            messages.warning(request, "Telegram desconectado. Nenhum aviso será enviado.")
+            _aviso_tg(request, messages.WARNING, "Telegram desconectado. Nenhum aviso será enviado.")
     except telegram.ErroTelegram as exc:
-        messages.error(request, str(exc))
+        _aviso_tg(request, messages.ERROR, str(exc))
     if campos:
         conta.save(update_fields=campos)
 

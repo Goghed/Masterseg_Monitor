@@ -13,7 +13,7 @@
 
 {% if messages %}
 <ul class="cad-msgs" role="status">
-  {% for m in messages %}<li data-nivel="{{ m.tags }}">{{ m }}</li>{% endfor %}
+  {% for m in messages %}{% if "telegram" not in m.extra_tags %}<li data-nivel="{{ m.level_tag }}">{{ m }}</li>{% endif %}{% endfor %}
 </ul>
 {% endif %}
 
