@@ -112,7 +112,7 @@ if ($exeOrigem) {
                "Copie a pasta inteira do pacote masterseg-agente-windows, não só o instalar.bat.")
     }
     $mesmaPasta = (Resolve-Path $Raiz).Path.TrimEnd("\") -ieq (Resolve-Path $Destino).Path.TrimEnd("\")
-    foreach ($item in @("agente.py", "verificacoes.py", "receptor.py", "requirements.txt", "drivers")) {
+    foreach ($item in @("agente.py", "verificacoes.py", "receptor.py", "fotos.py", "requirements.txt", "drivers")) {
         if (-not (Test-Path "$Raiz\$item")) { Falha "Não achei $item em $Raiz. Copie a pasta inteira do pacote." }
         # Rodando de dentro do próprio destino: os arquivos já estão no lugar.
         if (-not $mesmaPasta) { Copy-Item "$Raiz\$item" $Destino -Recurse -Force }
