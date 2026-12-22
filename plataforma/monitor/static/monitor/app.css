@@ -801,3 +801,15 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .plat-usuarios li.inativo b { color: var(--texto-3); }
 .plat-usuarios .cad-sub { display: inline; }
 .plat-contas form { margin: 0; }
+
+/* Telegram (Configurações) */
+.tg-passos { margin: 0 0 14px; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; color: var(--texto); }
+.tg-passos a { color: var(--acento); }
+.tg-linha { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.tg-linha .campo { flex: 1 1 280px; margin: 0; }
+.tg-conversas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.tg-pref { display: grid; gap: 10px; max-width: 520px; }
+.tg .cad-acoes { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.tg .cad-acoes form { margin: 0; }
+.tg legend .etiqueta { margin-left: 8px; font-weight: 500; font-stretch: 100%; vertical-align: 2px; }
+.tg-ligado { border-color: var(--online); color: var(--online); }

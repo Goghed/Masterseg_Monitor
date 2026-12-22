@@ -44,6 +44,9 @@ def criar_evento(**campos):
         evento.analisado_por = "regra"
         evento.analisado_em = timezone.now()
         evento.save(update_fields=["decisao", "analisado_por", "analisado_em"])
+        if evento.tipo in Evento.TIPOS_RECUPERACAO:
+            from .telegram import avisar_normalizou
+            transaction.on_commit(lambda: avisar_normalizou(evento))
     return evento
 
 

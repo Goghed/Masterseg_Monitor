@@ -874,3 +874,123 @@ class ContasTest(TestCase):
         self.assertContains(self.client.get("/"), "atrasada há 3 dias")
         self.client.force_login(self.dono)
         self.assertNotContains(self.client.get("/"), "atrasada há")
+
+
+class TelegramTest(TestCase):
+    """Configuração do bot em Configurações e avisos dos eventos."""
+    TOKEN = "123456789:AAH" + "x" * 32
+
+    def setUp(self):
+        from unittest import mock
+
+        from django.conf import settings
+
+        from .models import conta_principal
+        p = mock.patch.object(settings, "TRIAGEM", {**settings.TRIAGEM, "MODO": "painel", "ANTHROPIC_API_KEY": ""})
+        p.start()
+        self.addCleanup(p.stop)
+        self.enviadas = []
+        self.atualizacoes = []
+
+        def falso_post(url, json=None, timeout=None):
+            metodo = url.rsplit("/", 1)[1]
+            resp = mock.Mock(status_code=200)
+            if metodo == "getMe":
+                resp.json.return_value = {"ok": True, "result": {"username": "emonitor_bot"}}
+            elif metodo == "getUpdates":
+                resp.json.return_value = {"ok": True, "result": self.atualizacoes}
+            else:
+                self.enviadas.append(json)
+                resp.json.return_value = {"ok": True, "result": {}}
+            return resp
+
+        p = mock.patch("monitor.telegram.requests.post", side_effect=falso_post)
+        p.start()
+        self.addCleanup(p.stop)
+        self.conta = conta_principal()
+        Licenca.objects.create(conta=self.conta, codigo="P", chave="-", clientes=10)
+        self.staff = User.objects.create_user("s", password="x", is_staff=True)
+        self.cli = Cliente.objects.create(nome="Fazenda <Sul>", chave="MS-9")
+        self.ag = Agente.objects.create(cliente=self.cli)
+
+    def _ligar(self):
+        self.conta.telegram_token = self.TOKEN
+        self.conta.telegram_chat_id = "-100"
+        self.conta.telegram_chat_nome = "Equipe"
+        self.conta.telegram_ativo = True
+        self.conta.save()
+
+    def _relatorio(self, eq, online):
+        from .servicos import processar_relatorio
+        with self.captureOnCommitCallbacks(execute=True):
+            processar_relatorio(self.ag, {"resultados": [
+                {"id": eq.pk, "online": online, "latencia_ms": 1.0 if online else None,
+                 "perda_pct": 0 if online else 100}]})
+
+    def test_passo_a_passo_em_configuracoes(self):
+        self.client.force_login(self.staff)
+        url = reverse("cad_configuracoes")
+        r = self.client.post(url, {"acao": "telegram_token", "token": "errado"}, follow=True)
+        self.assertContains(r, "Token inválido")
+        self.client.post(url, {"acao": "telegram_token", "token": self.TOKEN})
+        self.conta.refresh_from_db()
+        self.assertEqual(self.conta.telegram_bot, "emonitor_bot")
+        self.assertEqual(self.conta.telegram_token, self.TOKEN)
+        self.assertNotIn(self.TOKEN, self.conta.telegram_token_cifrado)  # fica cifrado no banco
+        r = self.client.post(url, {"acao": "telegram_procurar"}, follow=True)
+        self.assertContains(r, "Nenhuma conversa ainda")
+        self.atualizacoes = [{"message": {"chat": {"id": -100555, "type": "supergroup", "title": "Equipe técnica"}}},
+                             {"message": {"chat": {"id": 42, "type": "private", "first_name": "Ed"}}}]
+        r = self.client.post(url, {"acao": "telegram_procurar"}, follow=True)
+        self.assertContains(r, "Equipe técnica")
+        self.client.post(url, {"acao": "telegram_escolher", "chat_id": "-100555"})
+        self.conta.refresh_from_db()
+        self.assertTrue(self.conta.telegram_pronto)
+        self.assertEqual(self.enviadas[-1]["chat_id"], "-100555")
+        self.assertIn("conectado", self.enviadas[-1]["text"])
+        self.client.post(url, {"acao": "telegram_teste"})
+        self.assertIn("Teste", self.enviadas[-1]["text"])
+        self.client.post(url, {"acao": "telegram_preferencias", "avisos": "todos"})  # sem "ativo": pausa
+        self.conta.refresh_from_db()
+        self.assertFalse(self.conta.telegram_pronto)
+        self.assertEqual(self.conta.telegram_avisos, "todos")
+        self.client.post(url, {"acao": "telegram_desconectar"})
+        self.conta.refresh_from_db()
+        self.assertEqual((self.conta.telegram_token, self.conta.telegram_chat_id), ("", ""))
+
+    def test_avisa_uma_vez_e_avisa_quando_normaliza(self):
+        self._ligar()
+        gw = Equipamento.objects.create(cliente=self.cli, nome="Roteador", categoria="gateway", ip="10.0.0.1")
+        self._relatorio(gw, True)
+        self._relatorio(gw, False)
+        self.assertEqual(len(self.enviadas), 1)
+        texto = self.enviadas[0]["text"]
+        self.assertIn("Chamar técnico", texto)
+        self.assertIn("Fazenda &lt;Sul&gt;", texto)  # HTML escapado
+        self.assertIn("Roteador parou de responder", texto)
+        self._relatorio(gw, False)  # continua fora: não repete
+        self.assertEqual(len(self.enviadas), 1)
+        self._relatorio(gw, True)
+        self.assertEqual(len(self.enviadas), 2)
+        self.assertIn("Normalizado", self.enviadas[1]["text"])
+
+    def test_filtro_do_que_avisar(self):
+        self._ligar()
+        cam = Equipamento.objects.create(cliente=self.cli, nome="C-01", categoria="camera", ip="10.0.0.2")
+        self._relatorio(cam, True)
+        self._relatorio(cam, False)  # câmera isolada: aguardar
+        self._relatorio(cam, True)   # e o "voltou" também não vai
+        self.assertEqual(self.enviadas, [])
+        self.conta.telegram_avisos = "todos"
+        self.conta.save()
+        cam2 = Equipamento.objects.create(cliente=self.cli, nome="C-02", categoria="camera", ip="10.0.0.3")
+        self._relatorio(cam2, True)
+        self._relatorio(cam2, False)
+        self.assertEqual(len(self.enviadas), 1)
+        self.assertIn("C-02", self.enviadas[0]["text"])
+
+    def test_sem_telegram_nao_chama_nada(self):
+        gw = Equipamento.objects.create(cliente=self.cli, nome="Roteador", categoria="gateway", ip="10.0.0.1")
+        self._relatorio(gw, True)
+        self._relatorio(gw, False)
+        self.assertEqual(self.enviadas, [])

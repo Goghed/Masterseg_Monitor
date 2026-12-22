@@ -56,6 +56,91 @@
       </div>
     </form>
 
+    <section class="cad-secao tg" id="telegram">
+      <legend>Avisos no Telegram
+        {% if conta.telegram_pronto %}<span class="etiqueta tg-ligado">Ligado</span>{% elif conta.telegram_chat_id %}<span class="etiqueta">Pausado</span>{% endif %}</legend>
+
+      {% if not conta.telegram_token_cifrado %}
+      <ol class="tg-passos">
+        <li>No Telegram, abra o <a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather</a>,
+          mande <b class="mono">/newbot</b> e escolha um nome (ex.: <i>{{ conta.nome }} Monitor</i>).</li>
+        <li>Ele responde com um <b>token</b> parecido com <span class="mono">123456789:AAH…</span>. Copie e cole abaixo.</li>
+      </ol>
+      <form method="post" class="tg-linha">
+        {% csrf_token %}<input type="hidden" name="acao" value="telegram_token">
+        <div class="campo"><label for="tg-token">Token do bot</label>
+          <input id="tg-token" name="token" required autocomplete="off" spellcheck="false" class="mono"
+                 placeholder="123456789:AAH...">
+        </div>
+        <button class="cad-botao cad-botao-forte" type="submit">Conectar bot</button>
+      </form>
+
+      {% elif not conta.telegram_chat_id %}
+      <p class="cad-nota">Bot <b>@{{ conta.telegram_bot }}</b> conectado. Agora diga para onde vão os avisos:</p>
+      <ol class="tg-passos">
+        <li><b>Só para você:</b> abra <a href="https://t.me/{{ conta.telegram_bot }}" target="_blank" rel="noopener">@{{ conta.telegram_bot }}</a>,
+          clique em <b>Iniciar</b> e mande um “oi”.</li>
+        <li><b>Para a equipe:</b> adicione @{{ conta.telegram_bot }} no grupo da equipe e mande uma mensagem no grupo.</li>
+        <li>Volte aqui e clique em <b>Procurar conversas</b>.</li>
+      </ol>
+      {% if tg_conversas %}
+      <div class="tg-conversas">
+        {% for c in tg_conversas %}
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="acao" value="telegram_escolher"><input type="hidden" name="chat_id" value="{{ c.id }}">
+          <button class="cad-botao" type="submit">Enviar para <b>{{ c.nome }}</b> <span class="cad-sub">{{ c.tipo }}</span></button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <div class="cad-acoes" style="margin-top:14px">
+        <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="telegram_procurar">
+          <button class="cad-botao{% if not tg_conversas %} cad-botao-forte{% endif %}" type="submit">Procurar conversas</button></form>
+        <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="telegram_desconectar">
+          <button class="cad-link" type="submit">Trocar o bot</button></form>
+      </div>
+
+      {% else %}
+      <p class="cad-nota">Bot <b>@{{ conta.telegram_bot }}</b> enviando para <b>{{ conta.telegram_chat_nome }}</b>.</p>
+      <form method="post" class="tg-pref">
+        {% csrf_token %}<input type="hidden" name="acao" value="telegram_preferencias">
+        <label class="campo-check"><input type="checkbox" name="ativo" {% if conta.telegram_ativo %}checked{% endif %}>
+          <span>Enviar avisos</span></label>
+        <div class="campo"><label for="tg-avisos">O que avisar</label>
+          <select id="tg-avisos" name="avisos">
+            {% for valor, rotulo in conta.AvisosTelegram.choices %}
+            <option value="{{ valor }}" {% if conta.telegram_avisos == valor %}selected{% endif %}>{{ rotulo }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <p class="cad-sub">“Precisa de ação” = chamar técnico, avisar o cliente, chamado na operadora ou ação remota.
+          Disparos de alarme e de cerca sempre avisam.</p>
+        <label class="campo-check"><input type="checkbox" name="normalizou" {% if conta.telegram_normalizou %}checked{% endif %}>
+          <span>Avisar também quando normalizar</span></label>
+        <div class="cad-acoes" style="margin-top:14px"><button class="cad-botao cad-botao-forte" type="submit">Salvar</button></div>
+      </form>
+      <div class="cad-acoes" style="margin-top:10px">
+        <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="telegram_teste">
+          <button class="cad-botao" type="submit">Enviar teste</button></form>
+        <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="telegram_procurar">
+          <button class="cad-link" type="submit">Trocar a conversa</button></form>
+        <form method="post" data-confirmar="Desconectar o Telegram? Os avisos param de chegar.">{% csrf_token %}
+          <input type="hidden" name="acao" value="telegram_desconectar">
+          <button class="cad-link cad-link-perigo" type="submit">Desconectar</button></form>
+      </div>
+      {% if tg_conversas %}
+      <div class="tg-conversas">
+        {% for c in tg_conversas %}
+        <form method="post">{% csrf_token %}
+          <input type="hidden" name="acao" value="telegram_escolher"><input type="hidden" name="chat_id" value="{{ c.id }}">
+          <button class="cad-botao" type="submit">Enviar para <b>{{ c.nome }}</b> <span class="cad-sub">{{ c.tipo }}</span></button>
+        </form>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% endif %}
+    </section>
+
     <section class="cad-secao">
       <legend>Licenças ativadas</legend>
       {% if licencas %}

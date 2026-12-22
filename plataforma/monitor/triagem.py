@@ -149,6 +149,8 @@ def analisar(evento: Evento, usar_ia=True):
     if (dec == D.CHAMAR_TECNICO and settings.TRIAGEM["ACIONAMENTO_AUTOMATICO"]
             and not evento.tecnico_acionado_em and not evento.aguarda_ia):
         acionar_tecnico(evento)
+    from .telegram import avisar_problema
+    avisar_problema(evento)
     return evento
 
 

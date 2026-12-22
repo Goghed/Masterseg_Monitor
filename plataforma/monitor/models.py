@@ -53,11 +53,39 @@ class Conta(models.Model):
     ativa = models.BooleanField(default=True)
     criada_em = models.DateTimeField(auto_now_add=True)
 
+    # Avisos no Telegram (Configurações > Telegram). O token do bot fica cifrado.
+    class AvisosTelegram(models.TextChoices):
+        ACAO = "acao", "Só o que precisa de alguma ação"
+        TODOS = "todos", "Todos os problemas"
+
+    telegram_ativo = models.BooleanField(default=False)
+    telegram_token_cifrado = models.CharField(max_length=400, blank=True, editable=False)
+    telegram_bot = models.CharField(max_length=80, blank=True, editable=False)
+    telegram_chat_id = models.CharField(max_length=40, blank=True)
+    telegram_chat_nome = models.CharField(max_length=150, blank=True)
+    telegram_avisos = models.CharField(max_length=10, choices=AvisosTelegram.choices, default=AvisosTelegram.ACAO)
+    telegram_normalizou = models.BooleanField(
+        default=True, help_text="Avisa também quando o problema avisado se resolve.")
+    telegram_site = models.CharField(max_length=200, blank=True, editable=False,
+                                     help_text="Endereço da plataforma usado nos links das mensagens.")
+
     class Meta:
         ordering = ["-principal", "nome"]
 
     def __str__(self):
         return self.nome
+
+    @property
+    def telegram_token(self):
+        return decifrar(self.telegram_token_cifrado)
+
+    @telegram_token.setter
+    def telegram_token(self, valor):
+        self.telegram_token_cifrado = cifrar(valor)
+
+    @property
+    def telegram_pronto(self):
+        return self.telegram_ativo and bool(self.telegram_token_cifrado and self.telegram_chat_id)
 
     @property
     def pagamento(self):
@@ -84,7 +112,9 @@ def conta_principal():
 
 
 def conta_principal_id():
-    return conta_principal().pk
+    # Só o pk: as migrações antigas chamam esta função antes das colunas novas existirem.
+    pk = Conta.objects.filter(principal=True).values_list("pk", flat=True).first()
+    return pk if pk is not None else conta_principal().pk
 
 
 class PerfilUsuario(models.Model):
@@ -442,6 +472,8 @@ class Evento(models.Model):
         help_text="As regras já decidiram; falta a revisão da IA (modo painel).",
     )
     tecnico_acionado_em = models.DateTimeField(null=True, blank=True)
+    notificado_em = models.DateTimeField(null=True, blank=True, help_text="Quando foi avisado no Telegram.")
+    notificado_decisao = models.CharField(max_length=20, blank=True)
 
     class Meta:
         ordering = ["-ultima_ocorrencia"]

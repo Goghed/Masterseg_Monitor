@@ -759,6 +759,10 @@
 
   function botoesAgente(a) {
     if (!document.body.dataset.staff) return "";
+    if (!a.ultimo_contato) {
+      return `<p class="ag-aviso">Este agente nunca se comunicou. Se ele foi substituído por outro, exclua em
+        <a href="/cadastros/agentes/${a.id}/">Cadastros &gt; Agentes</a>.</p>`;
+    }
     if (!a.aceita_comandos) {
       return `<p class="ag-aviso">A versão ${esc(a.versao || "?")} deste agente não recebe comandos.
         Copie os arquivos novos para a máquina e reinicie o agente uma última vez à mão; a partir da 1.0.3 dá para controlar por aqui.</p>`;
