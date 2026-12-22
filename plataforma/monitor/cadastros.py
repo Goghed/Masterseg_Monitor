@@ -1,6 +1,7 @@
 """Telas de cadastro (clientes, agentes, equipamentos e usuários), no lugar do
 admin do Django. Só para usuários com "Pode editar cadastros" (is_staff)."""
 import io
+import re
 import zipfile
 from datetime import datetime
 from datetime import timezone as dt_timezone
@@ -660,6 +661,19 @@ def _acao_telegram(request, conta, acao):
                                        "vão chegar aqui.")
                 _aviso_tg(request, messages.SUCCESS, f"Avisos ligados para {conta.telegram_chat_nome}. "
                                           "Mandamos uma mensagem de confirmação lá.")
+        elif acao == "telegram_chat_manual":
+            chat_id = request.POST.get("chat_id", "").strip()
+            if not re.fullmatch(r"-?\d{3,20}", chat_id):
+                _aviso_tg(request, messages.ERROR, "O ID da conversa é só número (grupo começa com -).")
+            else:
+                conta.telegram_chat_id = chat_id
+                conta.telegram_chat_nome = f"conversa {chat_id}"
+                conta.telegram_ativo = True
+                conta.telegram_site = request.build_absolute_uri("/")
+                campos = ["telegram_chat_id", "telegram_chat_nome", "telegram_ativo", "telegram_site"]
+                telegram.enviar(conta, f"✅ <b>E-Monitor conectado</b>\nOs avisos de {telegram._e(conta.nome)} "
+                                       "vão chegar aqui.")
+                _aviso_tg(request, messages.SUCCESS, "Avisos ligados. Mandamos uma mensagem de confirmação no Telegram.")
         elif acao == "telegram_preferencias":
             avisos = request.POST.get("avisos")
             if avisos in conta.AvisosTelegram.values:

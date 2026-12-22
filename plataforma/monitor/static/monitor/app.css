@@ -858,3 +858,6 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .tg-msg[data-nivel="success"] { background: rgba(60, 197, 143, .12); color: #9fe5c6; }
 .tg-msg[data-nivel="warning"] { background: rgba(242, 177, 61, .12); color: #ffd58a; }
 .tg-msg[data-nivel="error"] { background: rgba(255, 90, 82, .12); color: #ffb0ab; }
+.tg-manual { margin-top: 16px; font-size: 14px; }
+.tg-manual summary { cursor: pointer; color: var(--acento); }
+.tg-manual[open] summary { margin-bottom: 8px; }

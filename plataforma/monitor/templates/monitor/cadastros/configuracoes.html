@@ -102,6 +102,17 @@
         <form method="post">{% csrf_token %}<input type="hidden" name="acao" value="telegram_desconectar">
           <button class="cad-link" type="submit">Trocar o bot</button></form>
       </div>
+      <details class="tg-manual">
+        <summary>Não encontrou? Informe o ID da conversa</summary>
+        <p class="cad-sub">No Telegram, abra <a href="https://t.me/userinfobot" target="_blank" rel="noopener">@userinfobot</a>,
+          toque em Iniciar e copie o número que aparece em <b>Id</b>. Antes, mande /start para @{{ conta.telegram_bot }}.</p>
+        <form method="post" class="tg-linha">{% csrf_token %}
+          <input type="hidden" name="acao" value="telegram_chat_manual">
+          <div class="campo"><label for="tg-chat">ID da conversa</label>
+            <input id="tg-chat" name="chat_id" required inputmode="numeric" class="mono" placeholder="123456789"></div>
+          <button class="cad-botao" type="submit">Usar esta conversa</button>
+        </form>
+      </details>
 
       {% else %}
       <p class="cad-nota">Bot <b>@{{ conta.telegram_bot }}</b> enviando para <b>{{ conta.telegram_chat_nome }}</b>.</p>

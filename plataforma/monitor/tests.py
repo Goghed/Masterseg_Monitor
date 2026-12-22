@@ -958,6 +958,19 @@ class TelegramTest(TestCase):
         self.conta.refresh_from_db()
         self.assertEqual((self.conta.telegram_token, self.conta.telegram_chat_id), ("", ""))
 
+    def test_id_da_conversa_manual(self):
+        self.conta.telegram_token = self.TOKEN
+        self.conta.save()
+        self.client.force_login(self.staff)
+        url = reverse("cad_configuracoes")
+        r = self.client.post(url, {"acao": "telegram_chat_manual", "chat_id": "abc"}, follow=True)
+        self.assertContains(r, "só número")
+        r = self.client.post(url, {"acao": "telegram_chat_manual", "chat_id": "987654321"}, follow=True)
+        self.assertContains(r, "Avisos ligados")
+        self.conta.refresh_from_db()
+        self.assertTrue(self.conta.telegram_pronto)
+        self.assertEqual(self.enviadas[-1]["chat_id"], "987654321")
+
     def test_avisa_uma_vez_e_avisa_quando_normaliza(self):
         self._ligar()
         gw = Equipamento.objects.create(cliente=self.cli, nome="Roteador", categoria="gateway", ip="10.0.0.1")
