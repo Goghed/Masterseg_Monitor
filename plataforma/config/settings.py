@@ -155,6 +155,11 @@ MONITOR = {
     # MONITOR_LICENCA_EMISSORES é o nome antigo e continua valendo.
     "DONOS": [u.strip() for u in (env("MONITOR_DONOS", "") or env("MONITOR_LICENCA_EMISSORES", "")).split(",")
               if u.strip()],
+    # Página inicial aberta para cadastro: quem se cadastra entra na versão grátis.
+    # MONITOR_CADASTRO_ABERTO=0 fecha o cadastro (a página inicial continua).
+    "CADASTRO_ABERTO": env_bool("MONITOR_CADASTRO_ABERTO", True),
+    # Contato mostrado na página inicial para quem quer comprar licença.
+    "CONTATO_WHATSAPP": env("MONITOR_CONTATO_WHATSAPP", ""),
     # Gerador de licenças: só funciona onde a chave privada existe (fora do repositório).
     "LICENCA_CHAVE_PRIVADA": Path(env("MONITOR_LICENCA_CHAVE_PRIVADA",
                                       str(Path.home() / ".masterseg" / "licenca_privada.pem"))),

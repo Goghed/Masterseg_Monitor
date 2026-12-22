@@ -47,6 +47,11 @@ MONITOR_CHAVE_CRIPTO=
 # Seu login na plataforma (dono): vê o painel de todas as contas e gera licenças
 MONITOR_DONOS=
 
+# Página inicial: WhatsApp para quem quer comprar licença (ex.: 11999998888).
+# MONITOR_CADASTRO_ABERTO=0 fecha o cadastro grátis pelo site.
+MONITOR_CONTATO_WHATSAPP=
+MONITOR_CADASTRO_ABERTO=1
+
 # IA (opcional): chave da Anthropic
 ANTHROPIC_API_KEY=
 TRIAGEM_ACIONAMENTO_AUTOMATICO=0

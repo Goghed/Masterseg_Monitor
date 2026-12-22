@@ -18,6 +18,7 @@ import html
 import logging
 import re
 import threading
+import time
 from datetime import timedelta
 
 import requests
@@ -53,10 +54,19 @@ class ErroTelegram(Exception):
 def _chamar(token, metodo, **dados):
     if not RE_TOKEN.match(token or ""):
         raise ErroTelegram("Token inválido. Copie o token inteiro que o @BotFather mandou (números:letras).")
-    try:
-        resp = requests.post(API.format(token=token, metodo=metodo), json=dados, timeout=TIMEOUT)
-    except requests.RequestException as exc:
-        raise ErroTelegram(f"Não foi possível falar com o Telegram ({exc.__class__.__name__}).") from exc
+    resp = None
+    for tentativa in range(2):
+        try:
+            resp = requests.post(API.format(token=token, metodo=metodo), json=dados, timeout=TIMEOUT)
+            break
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            # O proxy do PythonAnywhere gratuito às vezes falha na primeira: tenta mais uma vez.
+            if tentativa == 0:
+                time.sleep(1.5)
+                continue
+            raise ErroTelegram(_explicar_falha(exc)) from exc
+        except requests.RequestException as exc:
+            raise ErroTelegram(_explicar_falha(exc)) from exc
     try:
         corpo = resp.json()
     except ValueError:
@@ -73,6 +83,20 @@ def _chamar(token, metodo, **dados):
     erro = ErroTelegram(f"O Telegram respondeu: {descricao}")
     erro.migrou_para = (corpo.get("parameters") or {}).get("migrate_to_chat_id")
     raise erro
+
+
+def _explicar_falha(exc):
+    texto = str(exc)
+    detalhe = next((c for c in ("403", "503", "502", "407") if c in texto), "")
+    if isinstance(exc, requests.exceptions.ProxyError):
+        if detalhe == "403":
+            return ("O servidor bloqueou o acesso ao Telegram (proxy 403): o site api.telegram.org não está "
+                    "liberado nesta hospedagem.")
+        return (f"O proxy da hospedagem não conseguiu chegar ao Telegram (ProxyError {detalhe}). Costuma ser "
+                "instabilidade do PythonAnywhere gratuito: tente de novo em alguns minutos.").replace(" )", ")")
+    if isinstance(exc, requests.Timeout):
+        return "O Telegram demorou demais para responder. Tente de novo."
+    return f"Não foi possível falar com o Telegram ({exc.__class__.__name__} {detalhe}).".replace(" )", ")")
 
 
 def conferir_token(token):

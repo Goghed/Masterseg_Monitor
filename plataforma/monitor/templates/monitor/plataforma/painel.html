@@ -4,13 +4,15 @@
 <div class="cad-cab">
   <div>
     <h1 class="titulo-tela">Contas</h1>
-    <p class="bloco-resumo">Empresas que usam a plataforma para monitorar os clientes delas. Só você vê esta página.</p>
+    <p class="bloco-resumo">Empresas que usam a plataforma para monitorar os clientes delas. Só você vê esta página.
+      Quem se cadastra pela <a href="/" target="_blank">página inicial</a> aparece aqui na versão grátis; para liberar mais clientes, abra a conta e use <b>Liberar clientes</b>.</p>
   </div>
   <a class="cad-botao cad-botao-forte" href="{% url 'plat_conta_nova' %}">Nova conta</a>
 </div>
 
 <section class="indicadores painel plat-kpis" aria-label="Resumo">
-  <div class="ind"><p class="ind-valor">{{ kpis.contas }}</p><p class="ind-rotulo">Contas de clientes</p></div>
+  <div class="ind"><p class="ind-valor">{{ kpis.contas }}</p><p class="ind-rotulo">Contas de clientes{% if kpis.novas_site %}
+    <span class="plat-atencao">· {{ kpis.novas_site }} nova{{ kpis.novas_site|pluralize }} pelo site (7 dias)</span>{% endif %}</p></div>
   <div class="ind"><p class="ind-valor">{{ kpis.clientes }}</p><p class="ind-rotulo">Clientes monitorados</p></div>
   <div class="ind"><p class="ind-valor">{{ kpis.equipamentos }}</p><p class="ind-rotulo">Equipamentos</p></div>
   <div class="ind"{% if kpis.atrasadas %} data-tom="ruim"{% endif %}><p class="ind-valor">{{ kpis.atrasadas }}</p><p class="ind-rotulo">Mensalidades atrasadas</p></div>
@@ -28,6 +30,7 @@
         <td><a class="cad-abrir" href="{% url 'plat_conta' l.conta.pk %}">{{ l.conta.nome }}</a>
           {% if l.conta.principal %}<span class="etiqueta">Sua conta</span>{% endif %}
           {% if l.conta.suspensa %}<span class="etiqueta etiqueta-perigo">Suspensa</span>{% endif %}
+          {% if l.conta.origem == "site" %}<span class="etiqueta{% if l.nova %} etiqueta-nova{% endif %}" title="Criada pelo próprio cliente na página inicial em {{ l.conta.criada_em|date:'d/m/Y' }}">{% if l.nova %}Nova · {% endif %}cadastro pelo site</span>{% endif %}
           <span class="cad-sub mono">{{ l.conta.codigo }}{% if l.conta.responsavel %} · {{ l.conta.responsavel }}{% endif %}</span></td>
         <td class="num"><span class="plat-uso{% if l.cheio %} cheio{% endif %}">{{ l.clientes }} de {{ l.limite }}</span>
           <span class="cad-sub">{% if l.demo %}demonstração{% else %}licenciados{% endif %}</span></td>

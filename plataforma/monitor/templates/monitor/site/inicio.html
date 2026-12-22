@@ -1,0 +1,53 @@
+{% extends "monitor/site/base.html" %}
+{% block conteudo %}
+<section class="site-hero">
+  <div>
+    <h1>Saiba o que parou antes do seu cliente ligar.</h1>
+    <p class="site-lead">O E-Monitor acompanha 24 horas as câmeras, gravadores, centrais de alarme, links de internet
+      e a rede de cada cliente. Quando algo cai, ele diz o que aconteceu, se precisa chamar técnico
+      e avisa sua equipe no Telegram.</p>
+    <div class="site-acoes">
+      {% if cadastro_aberto %}<a class="botao site-botao" href="{% url 'criar_conta' %}">Começar grátis</a>{% endif %}
+      <a class="cad-botao" href="{% url 'login' %}">Já tenho conta</a>
+    </div>
+    <p class="cad-sub">Sem cartão. A versão grátis monitora {{ demo_clientes }} cliente com até {{ demo_equip }} equipamentos, sem prazo.</p>
+  </div>
+  <div class="site-tela" aria-hidden="true">
+    <div class="site-card"><span class="st st-online"></span><b>Condomínio Jardins</b><small>42 equipamentos · tudo online</small></div>
+    <div class="site-card" data-alerta><span class="st st-offline"></span><b>Fazenda Boa Vista</b><small>NVR parou de responder · chamar técnico</small></div>
+    <div class="site-card"><span class="st st-degradado"></span><b>Loja Centro</b><small>Link principal caiu · rodando no reserva</small></div>
+    <div class="site-tg">🔴 <b>Chamar técnico</b> · prioridade 1<br>Fazenda Boa Vista · NVR parou de responder</div>
+  </div>
+</section>
+
+<section class="site-grade">
+  <article><h2>Tudo num painel</h2>
+    <p>Câmeras e DVR/NVR (Hikvision, Intelbras, Dahua), centrais de alarme, controle de acesso, leitores faciais,
+      MikroTik, OLT, cerca de fibra e servidores. Cada cliente com o status de cada equipamento.</p></article>
+  <article><h2>Triagem automática</h2>
+    <p>Separa queda isolada de queda geral, percebe equipamento intermitente e indica a ação:
+      chamar técnico, avisar o cliente, abrir chamado na operadora ou só aguardar.</p></article>
+  <article><h2>Avisos no Telegram</h2>
+    <p>Sua equipe recebe só o que precisa de ação, uma vez por problema, e o aviso de quando normalizou.</p></article>
+  <article><h2>Instala em minutos</h2>
+    <p>Um instalador para o computador do cliente. O agente encontra os equipamentos da rede e se atualiza sozinho.</p></article>
+</section>
+
+<section class="site-planos">
+  <article class="painel">
+    <h2>Grátis</h2>
+    <p class="site-preco">R$ 0</p>
+    <ul><li>{{ demo_clientes }} cliente monitorado</li><li>Até {{ demo_equip }} equipamentos</li>
+      <li>Avisos no Telegram</li><li>Sem prazo para acabar</li></ul>
+    {% if cadastro_aberto %}<a class="botao site-botao" href="{% url 'criar_conta' %}">Criar conta grátis</a>{% endif %}
+  </article>
+  <article class="painel">
+    <h2>Licenciado</h2>
+    <p class="site-preco">Por cliente</p>
+    <ul><li>Quantos clientes você precisar</li><li>Equipamentos sem limite</li>
+      <li>Usuários para a sua equipe</li><li>Suporte direto</li></ul>
+    {% if whatsapp %}<a class="cad-botao" href="https://wa.me/{{ whatsapp }}?text={{ 'Quero licenças do E-Monitor'|urlencode }}" target="_blank" rel="noopener">Falar sobre licenças</a>
+    {% else %}<p class="cad-sub">Crie a conta grátis e peça as licenças por dentro da plataforma.</p>{% endif %}
+  </article>
+</section>
+{% endblock %}

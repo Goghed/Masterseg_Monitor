@@ -35,8 +35,10 @@ SECOES = [
 
 
 # ---------------------------------------------------------------- páginas
-@login_required
 def dashboard(request):
+    if not request.user.is_authenticated:
+        from .site import inicio
+        return inicio(request)  # visitante vê a página inicial do E-Monitor
     return render(request, "monitor/dashboard.html")
 
 

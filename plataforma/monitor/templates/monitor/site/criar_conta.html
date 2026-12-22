@@ -1,0 +1,34 @@
+{% extends "monitor/site/base.html" %}
+{% block titulo %}Criar conta grátis | E-Monitor{% endblock %}
+{% block conteudo %}
+<section class="site-cadastro">
+  <div class="site-cadastro-texto">
+    <h1>Crie sua conta grátis</h1>
+    <p class="site-lead">Você entra na hora e já pode cadastrar {{ demo_clientes }} cliente com até {{ demo_equip }} equipamentos.
+      Gostou? Compre as licenças e o limite aumenta na mesma conta, sem perder nada.</p>
+    {% if whatsapp %}<p class="cad-sub">Dúvidas? <a href="https://wa.me/{{ whatsapp }}" target="_blank" rel="noopener">Fale com a gente no WhatsApp</a>.</p>{% endif %}
+  </div>
+
+  {% if not form %}
+  <div class="login-form"><p>O cadastro está fechado no momento.
+    {% if whatsapp %}<a href="https://wa.me/{{ whatsapp }}" target="_blank" rel="noopener">Fale com a gente</a> para criar sua conta.{% endif %}</p></div>
+  {% else %}
+  <form method="post" class="login-form site-form" novalidate>
+    {% csrf_token %}
+    {% for erro in form.non_field_errors %}<p class="erro" role="alert">{{ erro }}</p>{% endfor %}
+    {% for campo in form %}
+      {% if campo.name == "site" %}
+        <div class="site-isca" aria-hidden="true">{{ campo }}</div>
+      {% else %}
+        <label{% if campo.name == "usuario" %} class="site-separa"{% endif %}>{{ campo.label }}{% if not campo.field.required %} <small>(opcional)</small>{% endif %}
+          {{ campo }}
+          {% for erro in campo.errors %}<span class="site-erro">{{ erro }}</span>{% endfor %}
+        </label>
+      {% endif %}
+    {% endfor %}
+    <button type="submit" class="botao">Criar conta e entrar</button>
+    <p class="cad-sub">Já tem conta? <a href="{% url 'login' %}">Entrar</a></p>
+  </form>
+  {% endif %}
+</section>
+{% endblock %}

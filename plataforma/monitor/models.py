@@ -52,6 +52,8 @@ class Conta(models.Model):
     observacoes = models.TextField("observações", blank=True)
     ativa = models.BooleanField(default=True)
     criada_em = models.DateTimeField(auto_now_add=True)
+    origem = models.CharField(max_length=10, default="manual", editable=False,
+                              help_text="manual = criada pelo dono; site = cadastro pela página inicial.")
 
     # Avisos no Telegram (Configurações > Telegram). O token do bot fica cifrado.
     class AvisosTelegram(models.TextChoices):

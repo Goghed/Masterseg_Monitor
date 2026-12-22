@@ -3,7 +3,7 @@ uma monitora, licenças, mensalidade, próximas instalações), a versão do age
 todos devem rodar e o gerador de licenças. Só para os logins em MONITOR_DONOS; para
 qualquer outro usuário essas páginas não existem (404)."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
 
@@ -86,6 +86,7 @@ def painel(request):
         limite = x["liberados"] or licenca.DEMO_CLIENTES
         linhas.append({"conta": c, **x, "limite": limite, "demo": not x["liberados"],
                        "pagamento": situacao, "pagamento_texto": texto,
+                       "nova": c.criada_em >= timezone.now() - timedelta(days=7),
                        "cheio": x["clientes"] >= limite})
     # Atrasadas e suspensas primeiro: é o que pede ação.
     ordem = {"atrasada": 0, "vence_logo": 1, "em_dia": 2, "sem_cobranca": 3}
@@ -95,6 +96,7 @@ def painel(request):
         "aba": "contas", "linhas": linhas, "config": config,
         "kpis": {
             "contas": sum(1 for c in contas if c.ativa and not c.principal),
+            "novas_site": sum(1 for l in linhas if l["nova"] and l["conta"].origem == "site"),
             "clientes": sum(l["clientes"] for l in linhas),
             "equipamentos": sum(l["equipamentos"] for l in linhas),
             "atrasadas": sum(1 for l in linhas if l["pagamento"] == "atrasada"),

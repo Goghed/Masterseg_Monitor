@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import api_agente, cadastros, plataforma, views
+from . import api_agente, cadastros, plataforma, site, views
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
@@ -39,6 +39,7 @@ urlpatterns = [
     path("plataforma/voltar/", plataforma.voltar_conta, name="plat_voltar"),
     path("plataforma/agente/", plataforma.agente, name="plat_agente"),
     path("plataforma/licencas/", plataforma.gerador_licencas, name="gerador_licencas"),
+    path("criar-conta/", site.criar_conta, name="criar_conta"),
     path("entrar/", auth_views.LoginView.as_view(template_name="monitor/login.html"), name="login"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
 

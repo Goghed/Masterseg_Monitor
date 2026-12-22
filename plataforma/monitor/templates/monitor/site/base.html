@@ -1,0 +1,26 @@
+{% load static %}<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block titulo %}E-Monitor{% endblock %}</title>
+  <meta name="description" content="Monitoramento 24h de câmeras, gravadores, alarmes, links de internet e redes, com avisos no Telegram.">
+  <link rel="stylesheet" href="{% static 'monitor/app.css' %}">
+</head>
+<body class="pg-site">
+  <header class="site-topo">
+    <a class="marca" href="/"><span class="marca-sinal" aria-hidden="true"></span><span class="marca-nome">E-<b>Monitor</b></span></a>
+    <nav>
+      {% if cadastro_aberto %}<a class="site-link" href="{% url 'criar_conta' %}">Criar conta grátis</a>{% endif %}
+      <a class="cad-botao" href="{% url 'login' %}">Entrar</a>
+    </nav>
+  </header>
+  <main class="site">
+    {% block conteudo %}{% endblock %}
+  </main>
+  <footer class="site-rodape">
+    <span>E-Monitor · monitoramento de segurança eletrônica</span>
+    {% if whatsapp %}<a href="https://wa.me/{{ whatsapp }}" target="_blank" rel="noopener">Fale com a gente no WhatsApp</a>{% endif %}
+  </footer>
+</body>
+</html>

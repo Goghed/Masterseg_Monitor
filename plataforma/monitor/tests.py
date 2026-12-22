@@ -994,3 +994,76 @@ class TelegramTest(TestCase):
         self._relatorio(gw, True)
         self._relatorio(gw, False)
         self.assertEqual(self.enviadas, [])
+
+
+class SiteTest(TestCase):
+    """Página inicial pública e cadastro da versão grátis."""
+    DADOS = {"empresa": "Segurança Norte", "responsavel": "Ana Souza", "email": "ana@norte.com",
+             "telefone": "(11) 98888-7777", "cidade": "Itu", "usuario": "ana.norte",
+             "senha": "Monitor#2026x", "senha2": "Monitor#2026x", "site": ""}
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_visitante_ve_a_pagina_inicial(self):
+        r = self.client.get("/")
+        self.assertContains(r, "Começar grátis")
+        self.assertContains(r, reverse("criar_conta"))
+        self.assertContains(self.client.get(reverse("login")), "Criar conta grátis")
+
+    def test_cadastro_cria_conta_gratis_e_entra(self):
+        from .models import Conta
+        r = self.client.post(reverse("criar_conta"), self.DADOS)
+        self.assertRedirects(r, reverse("cadastros"), fetch_redirect_response=False)
+        conta = Conta.objects.get(origem="site")
+        self.assertEqual((conta.nome, conta.responsavel, conta.cidade), ("Segurança Norte", "Ana Souza", "Itu"))
+        self.assertEqual(conta.licencas.count(), 0)  # versão grátis
+        u = User.objects.get(username="ana.norte")
+        self.assertTrue(u.is_staff)
+        self.assertEqual(u.perfil.conta, conta)
+        self.assertContains(self.client.get(reverse("cadastros"), follow=True), "Bem-vindo ao E-Monitor, Ana")
+        # monitora 1 cliente; o segundo pede licença
+        self.client.post(reverse("cad_cliente_novo"), {"nome": "Cond. A", "chave": "A1", "ativo": "on"})
+        r = self.client.post(reverse("cad_cliente_novo"), {"nome": "Cond. B", "chave": "B1", "ativo": "on"})
+        self.assertEqual(Cliente.objects.filter(conta=conta).count(), 1)
+        self.assertEqual(r.status_code, 200)
+
+    def test_validacoes(self):
+        User.objects.create_user("ana.norte", password="x")
+        r = self.client.post(reverse("criar_conta"), {**self.DADOS, "senha2": "outra", "telefone": "123"})
+        self.assertContains(r, "Este login já está em uso")
+        self.assertContains(r, "As senhas não são iguais")
+        self.assertContains(r, "WhatsApp com DDD")
+
+    def test_robo_e_limite(self):
+        from .models import Conta
+        self.client.post(reverse("criar_conta"), {**self.DADOS, "site": "http://spam"})
+        self.assertFalse(Conta.objects.filter(origem="site").exists())
+        for n in range(4):
+            self.client.logout()
+            self.client.post(reverse("criar_conta"), {**self.DADOS, "usuario": f"u{n}"})
+        self.assertEqual(Conta.objects.filter(origem="site").count(), 3)  # 3 por IP por hora
+
+    def test_cadastro_fechado(self):
+        from unittest import mock
+
+        from django.conf import settings
+        with mock.patch.object(settings, "MONITOR", {**settings.MONITOR, "CADASTRO_ABERTO": False}):
+            r = self.client.post(reverse("criar_conta"), self.DADOS)
+            self.assertContains(r, "cadastro está fechado")
+            self.assertNotContains(self.client.get("/"), "Começar grátis")
+        self.assertFalse(User.objects.filter(username="ana.norte").exists())
+
+    def test_dono_ve_a_conta_nova_no_painel(self):
+        from unittest import mock
+
+        from django.conf import settings
+        self.client.post(reverse("criar_conta"), self.DADOS)
+        self.client.logout()
+        dono = User.objects.create_user("dono", password="x", is_staff=True, is_superuser=True)
+        self.client.force_login(dono)
+        with mock.patch.object(settings, "MONITOR", {**settings.MONITOR, "DONOS": ["dono"]}):
+            r = self.client.get(reverse("plataforma"))
+        self.assertContains(r, "Segurança Norte")
+        self.assertContains(r, "Nova · cadastro pelo site")
