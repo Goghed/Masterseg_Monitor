@@ -51,13 +51,17 @@ class ErroTelegram(Exception):
 
 # ---------------------------------------------------------------- API do Telegram
 
-def _chamar(token, metodo, **dados):
+def _chamar(token, metodo, arquivos=None, **dados):
     if not RE_TOKEN.match(token or ""):
         raise ErroTelegram("Token inválido. Copie o token inteiro que o @BotFather mandou (números:letras).")
     resp = None
     for tentativa in range(2):
         try:
-            resp = requests.post(API.format(token=token, metodo=metodo), json=dados, timeout=TIMEOUT)
+            if arquivos:  # foto: multipart, os outros campos vão como formulário
+                resp = requests.post(API.format(token=token, metodo=metodo), data=dados, files=arquivos,
+                                     timeout=TIMEOUT * 2)
+            else:
+                resp = requests.post(API.format(token=token, metodo=metodo), json=dados, timeout=TIMEOUT)
             break
         except (requests.ConnectionError, requests.Timeout) as exc:
             # O proxy do PythonAnywhere gratuito às vezes falha na primeira: tenta mais uma vez.
@@ -139,6 +143,19 @@ def enviar(conta, texto):
                 parse_mode="HTML", disable_web_page_preview=True)
 
 
+LIMITE_LEGENDA = 1024  # o Telegram corta a legenda da foto em 1024 caracteres
+
+
+def enviar_foto(conta, jpeg, legenda):
+    """Foto com a mensagem na legenda. Mensagem longa: a foto vai com o título e o
+    texto inteiro logo depois."""
+    curta = legenda if len(legenda) <= LIMITE_LEGENDA else legenda.split("\n\n", 1)[0][:LIMITE_LEGENDA]
+    _chamar(conta.telegram_token, "sendPhoto", arquivos={"photo": ("camera.jpg", bytes(jpeg), "image/jpeg")},
+            chat_id=conta.telegram_chat_id, caption=curta, parse_mode="HTML")
+    if curta != legenda:
+        enviar(conta, legenda)
+
+
 # ---------------------------------------------------------------- mensagens
 
 def _e(texto):
@@ -193,6 +210,11 @@ def mensagem_normalizou(recuperacao, problema):
 
 # ---------------------------------------------------------------- quando avisar
 
+def _camera_fora(evento):
+    eq = evento.equipamento
+    return bool(eq and eq.categoria == "camera" and evento.tipo == Evento.Tipo.EQUIP_OFFLINE)
+
+
 def deve_avisar(conta, evento):
     if not conta.telegram_pronto or not evento.e_problema or evento.resolvido_em:
         return False
@@ -202,6 +224,8 @@ def deve_avisar(conta, evento):
         return True  # disparo sempre avisa
     if evento.prioridade == 5:
         return False  # consequência de outra queda que já foi avisada
+    if conta.telegram_cameras and _camera_fora(evento):
+        return True
     if conta.telegram_avisos == conta.AvisosTelegram.TODOS:
         return True
     return evento.decisao in DECISOES_ACAO
@@ -246,10 +270,27 @@ def avisar_problema(evento):
 
 def _enviar_problema(conta, evento_id, atualizacao):
     evento = Evento.objects.select_related("cliente", "cliente__conta", "equipamento").get(pk=evento_id)
+    texto = mensagem_problema(evento, atualizacao)
+    foto = _foto_da_camera(evento)
     try:
-        enviar(conta, mensagem_problema(evento, atualizacao))
+        if foto:
+            try:
+                enviar_foto(conta, foto.imagem, texto + f"\n📷 Foto de {timezone.localtime(foto.capturada_em):%d/%m às %H:%M}")
+                return
+            except ErroTelegram as exc:
+                log.warning("Telegram: foto do evento %s não foi (%s); mandando só o texto", evento_id, exc)
+        enviar(conta, texto)
     except ErroTelegram as exc:
         log.warning("Telegram: aviso do evento %s não foi enviado (%s)", evento_id, exc)
+
+
+def _foto_da_camera(evento):
+    """Última foto da câmera, para quem for ao local saber qual é."""
+    from .models import FotoCamera
+    eq = evento.equipamento
+    if not eq or eq.categoria != "camera":
+        return None
+    return FotoCamera.objects.filter(equipamento=eq).first()
 
 
 def avisar_normalizou(recuperacao):

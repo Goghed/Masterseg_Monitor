@@ -129,6 +129,8 @@
         </div>
         <p class="cad-sub">“Precisa de ação” = chamar técnico, avisar o cliente, chamado na operadora ou ação remota.
           Disparos de alarme e de cerca sempre avisam.</p>
+        <label class="campo-check"><input type="checkbox" name="cameras" {% if conta.telegram_cameras %}checked{% endif %}>
+          <span>Avisar sempre que uma câmera cair, com a última foto dela</span></label>
         <label class="campo-check"><input type="checkbox" name="normalizou" {% if conta.telegram_normalizou %}checked{% endif %}>
           <span>Avisar também quando normalizar</span></label>
         <div class="cad-acoes" style="margin-top:14px"><button class="cad-botao cad-botao-forte" type="submit">Salvar</button></div>

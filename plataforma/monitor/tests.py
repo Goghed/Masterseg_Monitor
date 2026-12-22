@@ -892,8 +892,15 @@ class TelegramTest(TestCase):
         self.enviadas = []
         self.atualizacoes = []
 
-        def falso_post(url, json=None, timeout=None):
+        self.fotos = []
+
+        def falso_post(url, json=None, timeout=None, data=None, files=None):
             metodo = url.rsplit("/", 1)[1]
+            if metodo == "sendPhoto":
+                self.fotos.append({**data, "foto": files["photo"][1]})
+                resp = mock.Mock(status_code=200)
+                resp.json.return_value = {"ok": True, "result": {}}
+                return resp
             resp = mock.Mock(status_code=200)
             if metodo == "getMe":
                 resp.json.return_value = {"ok": True, "result": {"username": "emonitor_bot"}}
@@ -987,8 +994,30 @@ class TelegramTest(TestCase):
         self.assertEqual(len(self.enviadas), 2)
         self.assertIn("Normalizado", self.enviadas[1]["text"])
 
+    def test_camera_fora_vai_com_a_foto(self):
+        from django.utils import timezone
+
+        from .models import FotoCamera
+        self._ligar()
+        cam = Equipamento.objects.create(cliente=self.cli, nome="C-07 Portão", categoria="camera", ip="10.0.0.7")
+        FotoCamera.objects.create(equipamento=cam, imagem=b"\xff\xd8JPEG", capturada_em=timezone.now())
+        self._relatorio(cam, True)
+        self._relatorio(cam, False)
+        self.assertEqual(self.enviadas, [])
+        self.assertEqual(len(self.fotos), 1)
+        self.assertEqual(self.fotos[0]["foto"], b"\xff\xd8JPEG")
+        self.assertIn("C-07 Portão", self.fotos[0]["caption"])
+        self.assertIn("Foto de", self.fotos[0]["caption"])
+        # câmera sem foto: vai só o texto
+        cam2 = Equipamento.objects.create(cliente=self.cli, nome="C-08", categoria="camera", ip="10.0.0.8")
+        self._relatorio(cam2, True)
+        self._relatorio(cam2, False)
+        self.assertIn("C-08", self.enviadas[-1]["text"])
+
     def test_filtro_do_que_avisar(self):
         self._ligar()
+        self.conta.telegram_cameras = False
+        self.conta.save()
         cam = Equipamento.objects.create(cliente=self.cli, nome="C-01", categoria="camera", ip="10.0.0.2")
         self._relatorio(cam, True)
         self._relatorio(cam, False)  # câmera isolada: aguardar

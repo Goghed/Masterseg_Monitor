@@ -679,9 +679,10 @@ def _acao_telegram(request, conta, acao):
             if avisos in conta.AvisosTelegram.values:
                 conta.telegram_avisos = avisos
             conta.telegram_normalizou = bool(request.POST.get("normalizou"))
+            conta.telegram_cameras = bool(request.POST.get("cameras"))
             conta.telegram_ativo = bool(request.POST.get("ativo")) and bool(conta.telegram_chat_id)
             conta.telegram_site = request.build_absolute_uri("/")
-            campos = ["telegram_avisos", "telegram_normalizou", "telegram_ativo", "telegram_site"]
+            campos = ["telegram_avisos", "telegram_normalizou", "telegram_cameras", "telegram_ativo", "telegram_site"]
             _aviso_tg(request, messages.SUCCESS, "Preferências do Telegram salvas.")
         elif acao == "telegram_teste":
             telegram.enviar(conta, "🔔 <b>Teste do E-Monitor</b>\nSe você está lendo isto, os avisos estão chegando.")

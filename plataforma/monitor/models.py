@@ -68,6 +68,8 @@ class Conta(models.Model):
     telegram_avisos = models.CharField(max_length=10, choices=AvisosTelegram.choices, default=AvisosTelegram.ACAO)
     telegram_normalizou = models.BooleanField(
         default=True, help_text="Avisa também quando o problema avisado se resolve.")
+    telegram_cameras = models.BooleanField(
+        default=True, help_text="Avisa sempre que uma câmera para de responder, com a última foto dela.")
     telegram_site = models.CharField(max_length=200, blank=True, editable=False,
                                      help_text="Endereço da plataforma usado nos links das mensagens.")
 
