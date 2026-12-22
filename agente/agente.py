@@ -10,7 +10,9 @@ Uso:
 A conexão é sempre de dentro para fora (HTTPS): não abre porta no cliente.
 """
 import argparse
+import base64
 import configparser
+import hashlib
 import json
 import logging
 import os
@@ -27,13 +29,26 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from drivers import DRIVERS, escolher_driver  # noqa: E402
+from drivers import CATEGORIAS_SEM_API, DRIVERS, escolher_driver  # noqa: E402
 from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
+from fotos import tirar_foto  # noqa: E402
 from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.15"
+VERSAO = "1.0.16"
 log = logging.getLogger("agente")
+
+# Atualização automática: o agente só se troca por um .exe assinado com esta chave
+# (a privada fica só no PC de quem gera o instalador, nunca no servidor).
+CHAVE_ATUALIZACAO = "Qp2WSzGl7s3COaEYuwJTEJhf3mOj-yWEpMED5UMGO-I"
+NOME_NOVO = "masterseg-agente.novo.exe"
+
+
+def _versao(texto):
+    try:
+        return tuple(int(p) for p in str(texto or "").split("."))
+    except ValueError:
+        return ()
 
 
 class Agente:
@@ -72,6 +87,9 @@ class Agente:
         self.ultimo_envio_ok = False
         self.ultimo_contato_ok = time.monotonic()
         self.enviando = False
+        # Atualização: não tenta de novo antes disto depois de uma falha.
+        self.atualizar_depois = 0
+        self.saindo_para_atualizar = False
 
     # ------------------------------------------------------------ plataforma
     def carregar_config(self):
@@ -128,8 +146,14 @@ class Agente:
     # ------------------------------------------------------------ checagem
     def _driver(self, eq):
         st = self.estado.setdefault(eq["id"], {})
-        if "driver" not in st:
+        # Na detecção automática, um equipamento que não respondeu na hora fica no
+        # genérico (só ping): tenta detectar de novo a cada 30 min.
+        redetectar = (st.get("driver") is DRIVERS["generico"] and (eq.get("driver") or "auto") == "auto"
+                      and eq.get("usuario") and eq.get("categoria") not in CATEGORIAS_SEM_API
+                      and time.monotonic() - st.get("driver_em", 0) > 1800)
+        if "driver" not in st or redetectar:
             st["driver"] = escolher_driver(eq)
+            st["driver_em"] = time.monotonic()
             log.info("%s (%s): driver %s", eq["nome"], eq["ip"], st["driver"].nome)
         return st["driver"](eq)
 
@@ -227,17 +251,20 @@ class Agente:
             return False
         st["foto_em"] = agora
         try:
-            jpeg = driver.foto()
+            jpeg = tirar_foto(eq, driver.nome)
         except SenhaRecusada as exc:
             st["foto_em"] = agora + self.espera_senha_s - self.foto_s  # não insiste com a senha errada
+            log.info("%s (%s): foto recusada: %s", eq["nome"], eq["ip"], exc)
             return f"Senha recusada pela câmera ({exc})"
         except ErroDriver as exc:
             st["foto_em"] = agora - self.foto_s + 1800  # tenta de novo em 30 min
             log.info("%s (%s): sem foto: %s", eq["nome"], eq["ip"], exc)
             return f"A câmera não entregou a foto: {exc}"
-        if not jpeg:
-            return (f"O driver {driver.nome} não tira foto. Escolha o fabricante Hikvision ou Intelbras/Dahua "
-                    "no cadastro e informe usuário e senha")
+        except Exception as exc:  # noqa: BLE001 — a foto nunca derruba a checagem
+            st["foto_em"] = agora - self.foto_s + 1800
+            log.exception("%s: erro inesperado na foto", eq["nome"])
+            return f"Erro ao tirar a foto: {exc.__class__.__name__}"
+        log.info("%s (%s): foto tirada (%d KB)", eq["nome"], eq["ip"], len(jpeg) // 1024)
         try:
             r = self.http.post(f"{self.url}/api/agente/foto/{eq['id']}/", data=jpeg,
                                headers={"Content-Type": "image/jpeg"}, timeout=60)
@@ -272,6 +299,9 @@ class Agente:
                          on, len(resultados), resp.get("processados"), time.monotonic() - inicio_ciclo)
             if not self.modo_unico:
                 self.executar_comando(resp.get("comando"))
+                oferta = resp.get("atualizacao") or {}
+                if oferta.get("automatica") and not self.reiniciar_pedido:
+                    self.atualizar()
         except requests.RequestException as exc:
             # Status é estado, não histórico: no próximo ciclo vai o estado atual.
             self.ultimo_envio_ok = False
@@ -293,8 +323,62 @@ class Agente:
         elif comando == "reiniciar":
             self.reiniciar_pedido = True
             self.parar.set()
+        elif comando == "fotos":
+            for eq in self.equipamentos:
+                if eq.get("categoria") == "camera" and eq["id"] in self.estado:
+                    self.estado[eq["id"]]["foto_em"] = float("-inf")  # no próximo ciclo
+        elif comando == "atualizar":
+            self.atualizar_depois = 0
+            self.atualizar()
         else:
             log.warning("Comando desconhecido ignorado: %s", comando)
+
+    # ------------------------------------------------------------ atualização
+    def atualizar(self):
+        """Baixa a versão publicada na plataforma, confere a assinatura e se troca.
+        Só no Windows com o .exe instalado (C:\\MasterSeg\\Agente)."""
+        if time.monotonic() < self.atualizar_depois or self.saindo_para_atualizar:
+            return
+        self.atualizar_depois = time.monotonic() + 1800  # se falhar, tenta de novo em 30 min
+        if os.name != "nt" or not getattr(sys, "frozen", False):
+            log.warning("Atualização automática só no agente Windows (.exe); atualize este à mão")
+            return
+        try:
+            info = self.http.get(f"{self.url}/api/agente/atualizacao/", timeout=30)
+            info.raise_for_status()
+            info = info.json()
+            if _versao(info["versao"]) <= _versao(VERSAO):
+                return
+            conferir_assinatura(info["versao"], info["sha256"], info["assinatura"])
+            log.warning("Atualizando o agente de %s para %s", VERSAO, info["versao"])
+            novo = os.path.join(pasta_do_agente(), NOME_NOVO)
+            soma = hashlib.sha256()
+            with self.http.get(self.url + info["url"], timeout=120, stream=True) as r:
+                r.raise_for_status()
+                with open(novo, "wb") as f:
+                    for bloco in r.iter_content(256 * 1024):
+                        soma.update(bloco)
+                        f.write(bloco)
+            if soma.hexdigest() != info["sha256"]:
+                os.remove(novo)
+                raise ValueError("o arquivo baixado não confere com a assinatura")
+            with open(novo, "rb") as f:
+                if f.read(2) != b"MZ":
+                    raise ValueError("o arquivo baixado não é um executável")
+        except (requests.RequestException, ValueError, KeyError) as exc:
+            log.warning("Atualização falhou: %s; tento de novo em 30 min", exc)
+            return
+        # O próprio .exe novo troca o arquivo depois que este processo sair.
+        flags = 0x00000008 | 0x00000200 | 0x08000000  # DETACHED_PROCESS | NEW_PROCESS_GROUP | NO_WINDOW
+        try:
+            subprocess.Popen([novo, "--aplicar-atualizacao", "--pid", str(os.getpid()), "--destino", sys.executable],
+                             creationflags=flags, close_fds=True, cwd=pasta_do_agente())
+        except OSError as exc:
+            log.warning("Não consegui iniciar a troca de versão (%s); rode o agente como tarefa do sistema", exc)
+            return
+        log.warning("Versão %s baixada e conferida; reiniciando com ela", info["versao"])
+        self.saindo_para_atualizar = True
+        self.parar.set()
 
     def _checar_seguro(self, eq):
         try:
@@ -305,6 +389,9 @@ class Agente:
 
     def rodar(self):
         log.info("E-Monitor Agente %s iniciando, plataforma %s", VERSAO, self.url)
+        limpeza = threading.Timer(90, limpar_atualizacao)
+        limpeza.daemon = True
+        limpeza.start()
         threading.Thread(target=self.sinal_de_vida, daemon=True, name="sinal-de-vida").start()
         while not self.parar.is_set():
             inicio = time.monotonic()
@@ -312,6 +399,28 @@ class Agente:
             espera = max(1, self.intervalo - (time.monotonic() - inicio))
             self.parar.wait(espera)
         log.info("Agente encerrado")
+
+
+def conferir_assinatura(versao, sha256, assinatura):
+    """Levanta ValueError se a versão não foi assinada pela chave do E-Monitor."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    b64 = lambda t: base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))
+    try:
+        Ed25519PublicKey.from_public_bytes(b64(CHAVE_ATUALIZACAO)).verify(
+            b64(assinatura), f"EMONITOR-AGENTE|{versao}|{sha256}".encode())
+    except (InvalidSignature, ValueError) as exc:
+        raise ValueError("assinatura da atualização inválida: recusada") from exc
+
+
+def limpar_atualizacao():
+    """Apaga o .exe que fez a troca (ele já terminou quando o agente novo sobe)."""
+    caminho = os.path.join(pasta_do_agente(), NOME_NOVO)
+    if os.path.exists(caminho) and getattr(sys, "frozen", False):
+        try:
+            os.remove(caminho)
+        except OSError:
+            pass
 
 
 def ip_local():
@@ -373,7 +482,19 @@ def main():
     p.add_argument("--porta", type=int, default=80)
     p.add_argument("--https", action="store_true")
     p.add_argument("-v", "--verbose", action="store_true")
+    p.add_argument("--versao", action="store_true", help="mostra a versão e confere o verificador de atualizações")
     args = p.parse_args()
+    if args.versao:
+        try:
+            conferir_assinatura("0", "0", "A" * 86)
+        except ValueError:
+            verificador = "ok"  # recusou a assinatura falsa, como deve
+        except ImportError as exc:
+            verificador = f"indisponível ({exc})"
+        else:
+            verificador = "FALHOU: aceitou assinatura falsa"
+        print(f"E-Monitor Agente {VERSAO} | atualização automática: verificador de assinatura {verificador}")
+        return
     if args.supervisionado:
         os.environ["MASTERSEG_SUPERVISOR"] = "1"
 
@@ -419,6 +540,9 @@ def main():
         agente.rodar()
     except KeyboardInterrupt:
         agente.parar.set()
+    if agente.saindo_para_atualizar:
+        time.sleep(2)  # dá tempo do atualizador pausar a tarefa agendada antes de sairmos
+        os._exit(0)  # sai já, mesmo com o receptor e as threads abertas
     if agente.reiniciar_pedido:
         reiniciar_processo()
 

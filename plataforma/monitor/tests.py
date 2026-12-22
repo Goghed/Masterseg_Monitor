@@ -1,3 +1,6 @@
+import base64
+import json
+
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
@@ -487,12 +490,12 @@ class LicencaTest(TestCase):
         from unittest import mock
 
         from . import licenca
-        from .models import Configuracao
+        from .models import conta_principal
         self.privada, publica = _par_de_chaves()
         p = mock.patch.object(licenca, "CHAVE_PUBLICA", publica)
         p.start()
         self.addCleanup(p.stop)
-        self.inst = Configuracao.atual().instalacao
+        self.inst = conta_principal().codigo
         self.staff = User.objects.create_user("staff", password="x", is_staff=True)
         self.client.force_login(self.staff)
 
@@ -527,7 +530,7 @@ class LicencaTest(TestCase):
     def test_chaves_recusadas(self):
         from .models import Licenca
         casos = [
-            (_emitir(self.privada, inst="OUTR-AINS-TALA"), "emitida para a instalação OUTR-AINS-TALA"),
+            (_emitir(self.privada, inst="OUTR-AINS-TALA"), "emitida para o código OUTR-AINS-TALA"),
             (_emitir(self.privada, inst=self.inst, val="2020-01-01"), "venceu em 01/01/2020"),
             (_emitir(_par_de_chaves()[0], inst=self.inst), "não foi emitida pela MasterSeg"),
             ("qualquer coisa", "Cole a chave inteira"),
@@ -539,7 +542,7 @@ class LicencaTest(TestCase):
         boa = _emitir(self.privada, inst=self.inst)
         self.client.post(reverse("cad_configuracoes"), {"acao": "ativar", "chave": boa})
         r = self.client.post(reverse("cad_configuracoes"), {"acao": "ativar", "chave": boa}, follow=True)
-        self.assertContains(r, "já está ativada")
+        self.assertContains(r, "já foi ativada")
 
     def test_pagina_mostra_codigo_da_instalacao(self):
         r = self.client.get(reverse("cad_configuracoes"))
@@ -615,17 +618,32 @@ class FeedEFotoTest(TestCase):
         self.assertEqual(self.client.get(f"/api/equipamento/{self.cam.pk}/foto.jpg").status_code, 302)
 
 
+def _assinar_agente(privada, exe, versao):
+    import hashlib
+
+    from .atualizacao import MARCADOR_ASSINATURA, mensagem
+    sha = hashlib.sha256(exe).hexdigest()
+    sig = base64.urlsafe_b64encode(privada.sign(mensagem(versao, sha))).decode().rstrip("=")
+    return exe + MARCADOR_ASSINATURA + json.dumps({"versao": versao, "sha256": sha, "assinatura": sig}).encode()
+
+
 class InstaladorExeTest(TestCase):
     def setUp(self):
         import tempfile
         from pathlib import Path
         from unittest import mock
 
-        from . import cadastros
+        from django.conf import settings
+
+        from . import atualizacao, cadastros
         self.pasta = Path(tempfile.mkdtemp())
-        p = mock.patch.object(cadastros, "caminho_instalador_exe", lambda: self.pasta / "inst.exe")
-        p.start()
-        self.addCleanup(p.stop)
+        self.privada, publica = _par_de_chaves()
+        for alvo, valor in ((cadastros, {"caminho_instalador_exe": lambda: self.pasta / "inst.exe"}),
+                            (atualizacao, {"CHAVE_AGENTE_PUBLICA": publica}),
+                            (settings, {"MONITOR": {**settings.MONITOR, "DONOS": ["admin"]}})):
+            p = mock.patch.multiple(alvo, **valor)
+            p.start()
+            self.addCleanup(p.stop)
         self.admin = User.objects.create_superuser("admin", password="x")
         self.client.force_login(self.admin)
         self.ag = Agente.objects.create(cliente=Cliente.objects.create(nome="Xapada", chave="XAP-01"))
@@ -635,18 +653,224 @@ class InstaladorExeTest(TestCase):
 
         from .cadastros import MARCADOR_CONFIG
         url = reverse("cad_agente_pacote", args=[self.ag.pk])
+        publicar = reverse("plat_agente")
         self.assertEqual(self.client.get(url)["Content-Type"], "application/zip")  # sem .exe: zip
-        r = self.client.post(reverse("cad_configuracoes"), {
-            "acao": "instalador", "exe": SimpleUploadedFile("x.exe", b"nada")}, follow=True)
+        r = self.client.post(publicar, {"acao": "publicar", "exe": SimpleUploadedFile("x.exe", b"nada")}, follow=True)
         self.assertContains(r, "não é o instalador")
-        self.client.post(reverse("cad_configuracoes"), {
-            "acao": "instalador", "exe": SimpleUploadedFile("i.exe", b"MZ" + b"\0" * 50)})
+        exe = b"MZ" + b"\0" * 50
+        r = self.client.post(publicar, {"acao": "publicar", "exe": SimpleUploadedFile("i.exe", exe)}, follow=True)
+        self.assertContains(r, "não está assinado")
+        falsa = _assinar_agente(_par_de_chaves()[0], exe, "1.0.16")
+        r = self.client.post(publicar, {"acao": "publicar", "exe": SimpleUploadedFile("i.exe", falsa)}, follow=True)
+        self.assertContains(r, "assinatura do instalador não confere")
+        r = self.client.post(publicar, {"acao": "publicar", "exe": SimpleUploadedFile(
+            "i.exe", _assinar_agente(self.privada, exe, "1.0.16"))}, follow=True)
+        self.assertContains(r, "Agente 1.0.16 publicado")
         r = self.client.get(url)
         self.assertIn('filename="E-Monitor-Agente-xap-01.exe"', r["Content-Disposition"])
         corpo = r.content
-        self.assertTrue(corpo.startswith(b"MZ"))
+        self.assertTrue(corpo.startswith(exe + MARCADOR_CONFIG))  # sem a assinatura no meio
         ini = corpo.split(MARCADOR_CONFIG, 1)[1].decode()
         self.assertIn(f"token = {self.ag.token}", ini)
         self.assertIn("url = http://testserver", ini)
         self.assertEqual(self.client.get(url + "?formato=zip")["Content-Type"], "application/zip")
         self.assertContains(self.client.get(reverse("cad_agente", args=[self.ag.pk])), "Baixar instalador (.exe)")
+
+    def test_agente_recebe_a_atualizacao(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        from .atualizacao import conferir
+        exe = b"MZ" + b"\1" * 80
+        self.client.post(reverse("plat_agente"), {"acao": "publicar", "exe": SimpleUploadedFile(
+            "i.exe", _assinar_agente(self.privada, exe, "1.0.17"))})
+        auth = {"HTTP_AUTHORIZATION": f"Token {self.ag.token}"}
+        oferta = lambda v: self.client.post("/api/agente/relatorio/", {"versao": v, "resultados": []},
+                                            content_type="application/json", **auth).json()["atualizacao"]
+        self.assertIsNone(oferta("1.0.15"))  # não sabe se atualizar: só com o instalador
+        self.assertEqual(oferta("1.0.16"), {"versao": "1.0.17", "automatica": True})
+        self.assertIsNone(oferta("1.0.17"))
+        self.assertEqual(self.client.get("/api/agente/atualizacao/").status_code, 401)
+        info = self.client.get("/api/agente/atualizacao/", **auth).json()
+        conferir(info["versao"], info["sha256"], info["assinatura"])
+        baixado = b"".join(self.client.get(info["url"], **auth).streaming_content)
+        self.assertEqual(baixado, exe)
+        # Pedido manual: só para quem está desatualizado e sabe se atualizar.
+        self.client.post(reverse("plat_agente"), {"acao": "automatica", "ligar": "0"})
+        self.assertEqual(oferta("1.0.16"), {"versao": "1.0.17", "automatica": False})
+        self.client.post(reverse("plat_agente"), {"acao": "atualizar", "agente": [self.ag.pk]})
+        self.ag.refresh_from_db()
+        self.assertEqual(self.ag.comando, "atualizar")
+
+
+class GeradorLicencasTest(TestCase):
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from cryptography.hazmat.primitives import serialization
+        from django.conf import settings
+
+        from . import licenca
+        privada, publica = _par_de_chaves()
+        self.pem = Path(tempfile.mkdtemp()) / "privada.pem"
+        self.pem.write_bytes(privada.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                   serialization.NoEncryption()))
+        for alvo, valor in ((licenca, {"CHAVE_PUBLICA": publica}),
+                            (settings, {"MONITOR": {**settings.MONITOR, "DONOS": ["dono"],
+                                                    "LICENCA_CHAVE_PRIVADA": self.pem}})):
+            p = mock.patch.multiple(alvo, **valor)
+            p.start()
+            self.addCleanup(p.stop)
+        self.dono = User.objects.create_user("dono", password="x", is_staff=True, is_superuser=True)
+        self.outro_admin = User.objects.create_user("outro", password="x", is_staff=True, is_superuser=True)
+
+    def test_so_o_dono_ve_e_usa(self):
+        url = reverse("gerador_licencas")
+        self.client.force_login(self.outro_admin)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, {"instalacao": "AAAA-BBBB-CCCC", "clientes": "3"}).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("cad_configuracoes")), reverse("plataforma"))
+        self.assertEqual(self.client.get(reverse("plataforma")).status_code, 404)
+        self.client.force_login(self.dono)
+        self.assertContains(self.client.get(reverse("cad_configuracoes")), reverse("plataforma"))
+        self.assertContains(self.client.get(reverse("plataforma")), "Gerar licenças")
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+    def test_gerar_e_ativar(self):
+        from . import licenca
+        from .models import Conta, LicencaEmitida
+        self.client.force_login(self.dono)
+        conta = Conta.objects.create(nome="Revenda Sul")
+        r = self.client.post(reverse("gerador_licencas"), {"instalacao": conta.codigo.lower(), "clientes": "7",
+                                                           "titular": "Empresa X"})
+        lic = LicencaEmitida.objects.get()
+        self.assertContains(r, lic.chave)
+        self.assertContains(r, "Ativar na conta Revenda Sul")
+        dados = licenca.ler_chave(lic.chave)
+        self.assertEqual((dados["inst"], dados["cli"], dados["tit"]), (conta.codigo, 7, "Empresa X"))
+        r = self.client.post(reverse("plat_conta", args=[conta.pk]), {"acao": "ativar_chave", "chave": lic.chave},
+                             follow=True)
+        self.assertContains(r, f"Licença {lic.codigo} ativada em Revenda Sul")
+        self.assertEqual(licenca.situacao(conta)["clientes_limite"], 7)
+
+    def test_erros(self):
+        from .models import LicencaEmitida
+        self.client.force_login(self.dono)
+        url = reverse("gerador_licencas")
+        self.assertContains(self.client.post(url, {"instalacao": "errado", "clientes": "1"}), "formato XXXX-XXXX-XXXX")
+        self.assertContains(self.client.post(url, {"instalacao": "AAAA-BBBB-CCCC", "clientes": "1",
+                                                   "validade": "2020-01-01"}), "passado")
+        self.pem.unlink()
+        self.assertContains(self.client.get(url), "não está neste servidor")
+        self.assertEqual(LicencaEmitida.objects.count(), 0)
+
+class ContasTest(TestCase):
+    """Cada conta só enxerga o que é dela; o dono vê todas e entra em qualquer uma."""
+
+    def setUp(self):
+        from unittest import mock
+
+        from django.conf import settings
+
+        from .models import Conta, PerfilUsuario, conta_principal
+        p = mock.patch.object(settings, "MONITOR", {**settings.MONITOR, "DONOS": ["dono"]})
+        p.start()
+        self.addCleanup(p.stop)
+        self.principal = conta_principal()
+        self.dono = User.objects.create_user("dono", password="x", is_staff=True, is_superuser=True)
+        Licenca.objects.create(conta=self.principal, codigo="P", chave="-", clientes=10)
+        self.meu = Cliente.objects.create(nome="Fazenda do dono", chave="MS-1")
+        self.revenda = Conta.objects.create(nome="Revenda Sul", mensalidade="150.00", dia_vencimento=10)
+        self.usuario_revenda = User.objects.create_user("sul", password="x", is_staff=True)
+        PerfilUsuario.objects.create(usuario=self.usuario_revenda, conta=self.revenda)
+        self.dele = Cliente.objects.create(nome="Condomínio da revenda", chave="MS-1", conta=self.revenda)
+        self.ag_dele = Agente.objects.create(cliente=self.dele)
+        self.cam_dele = Equipamento.objects.create(cliente=self.dele, nome="C-01", categoria="camera", ip="10.0.0.1")
+
+    def test_conta_nao_ve_a_outra(self):
+        self.client.force_login(self.usuario_revenda)
+        mosaico = self.client.get("/api/dashboard/").json()["mosaico"]
+        self.assertEqual([m["nome"] for m in mosaico], ["Condomínio da revenda"])
+        self.assertEqual([r["nome"] for r in self.client.get("/api/busca/?q=a").json()["resultados"]],
+                         ["Condomínio da revenda"])
+        # mesma chave nas duas contas: cada um abre o seu
+        self.assertEqual(self.client.get("/api/cliente/MS-1/").json()["cliente"]["nome"], "Condomínio da revenda")
+        meu_eq = Equipamento.objects.create(cliente=self.meu, nome="GW", categoria="gateway", ip="10.9.9.9")
+        meu_ag = Agente.objects.create(cliente=self.meu)
+        for url in [reverse("cad_cliente", args=[self.meu.pk]), reverse("cad_equipamento", args=[meu_eq.pk]),
+                    reverse("cad_agente", args=[meu_ag.pk]), reverse("cad_agente_pacote", args=[meu_ag.pk]),
+                    reverse("cad_usuario", args=[self.dono.pk]), f"/api/equipamento/{meu_eq.pk}/foto.jpg"]:
+            self.assertEqual(self.client.get(url).status_code, 404, url)
+        self.assertEqual(self.client.post(f"/api/agentes/{meu_ag.pk}/comando/", {"comando": "pausar"}).status_code, 404)
+        self.assertNotContains(self.client.get(reverse("cad_clientes")), "Fazenda do dono")
+        self.assertNotContains(self.client.get(reverse("cad_usuarios")), ">dono<")
+        self.assertEqual([a["cliente"]["nome"] for a in self.client.get("/api/agentes/").json()["agentes"]],
+                         ["Condomínio da revenda"])
+        self.assertEqual(self.client.get(reverse("plataforma")).status_code, 404)
+        # usuário criado pela revenda fica na conta dela
+        self.client.post(reverse("cad_usuario_novo"), {"username": "tecnico", "senha1": "Senha-Forte-123",
+                                                       "senha2": "Senha-Forte-123", "is_active": "on"})
+        self.assertEqual(User.objects.get(username="tecnico").perfil.conta, self.revenda)
+
+    def test_licenca_por_conta_e_suspensao(self):
+        self.client.force_login(self.usuario_revenda)
+        novo = {"chave": "MS-2", "nome": "Segundo", "ativo": "on"}
+        self.assertContains(self.client.post(reverse("cad_cliente_novo"), novo), "demonstração monitora 1 cliente")
+        self.client.force_login(self.dono)
+        self.client.post(reverse("plat_conta", args=[self.revenda.pk]), {"acao": "liberar", "clientes": "3"})
+        self.client.force_login(self.usuario_revenda)
+        self.client.post(reverse("cad_cliente_novo"), novo)
+        self.assertTrue(Cliente.objects.filter(conta=self.revenda, chave="MS-2").exists())
+        r = self.client.post(reverse("cad_cliente_novo"), {**novo, "nome": "Repetido"})
+        self.assertContains(r, "Já existe um cliente com esta chave")
+        self.revenda.suspensa = True
+        self.revenda.save()
+        r = self.client.post(reverse("cad_cliente_novo"), {**novo, "chave": "MS-3"})
+        self.assertContains(r, "conta está suspensa")
+        self.assertContains(self.client.get("/"), "Conta suspensa")
+
+    def test_painel_do_dono(self):
+        from datetime import date
+
+        from .models import Conta
+        self.client.force_login(self.dono)
+        r = self.client.get(reverse("plataforma"))
+        self.assertContains(r, "Revenda Sul")
+        self.assertContains(r, "Nenhum pagamento registrado")
+        self.assertContains(r, "1 de 1")  # clientes da revenda: 1 de 1 (demonstração)
+        # pagamento deixa em dia
+        self.client.post(reverse("plat_conta", args=[self.revenda.pk]), {
+            "acao": "pagamento", "valor": "150,00", "pago_em": "2026-12-20", "referente_ate": "2099-01-10"})
+        self.revenda.refresh_from_db()
+        self.assertEqual(self.revenda.pago_ate, date(2099, 1, 10))
+        self.assertEqual(self.revenda.pagamento[0], "em_dia")
+        # instalação pendente: o agente da revenda nunca conectou
+        r = self.client.get(reverse("plat_conta", args=[self.revenda.pk]))
+        self.assertContains(r, "Agente ainda não instalado")
+        # nova conta com administrador e clientes liberados
+        r = self.client.post(reverse("plat_conta_nova"), {
+            "nome": "Segurança Norte", "usuario": "norte", "senha": "Senha-Forte-123", "clientes": "5"}, follow=True)
+        norte = Conta.objects.get(nome="Segurança Norte")
+        self.assertEqual(User.objects.get(username="norte").perfil.conta, norte)
+        self.assertEqual(norte.licencas.get().clientes, 5)
+        # entrar na conta: o dono vê o que a revenda vê, e volta
+        self.client.post(reverse("plat_entrar", args=[self.revenda.pk]))
+        self.assertEqual([m["nome"] for m in self.client.get("/api/dashboard/").json()["mosaico"]],
+                         ["Condomínio da revenda"])
+        self.assertContains(self.client.get("/"), "Você está dentro da conta")
+        self.assertEqual(self.client.get(reverse("cad_equipamento", args=[self.cam_dele.pk])).status_code, 200)
+        self.client.post(reverse("plat_voltar"))
+        self.assertEqual([m["nome"] for m in self.client.get("/api/dashboard/").json()["mosaico"]],
+                         ["Fazenda do dono"])
+
+    def test_aviso_de_mensalidade(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+        self.revenda.pago_ate = timezone.localdate() - timedelta(days=3)
+        self.revenda.save()
+        self.client.force_login(self.usuario_revenda)
+        self.assertContains(self.client.get("/"), "atrasada há 3 dias")
+        self.client.force_login(self.dono)
+        self.assertNotContains(self.client.get("/"), "atrasada há")

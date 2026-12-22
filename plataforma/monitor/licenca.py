@@ -1,13 +1,14 @@
 """Licenciamento: cada cliente monitorado precisa de uma licença.
 
-Sem nenhuma licença vigente a plataforma roda em modo demonstração: 1 cliente e até
+Vale por conta: sem nenhuma licença vigente a conta roda em modo demonstração: 1 cliente e até
 3 equipamentos. Com licença, o limite de clientes é a soma das licenças vigentes e o
 número de equipamentos por cliente é livre.
 
 A chave de licença é assinada (Ed25519) por quem vende, com a chave privada que fica
 fora do repositório (ferramentas/gerar_licenca.py). A plataforma só confere a
 assinatura com a chave pública abaixo, e a licença vale apenas para o código da
-instalação para o qual foi emitida.
+conta para o qual foi emitida. O dono também pode liberar clientes direto na conta
+(painel da plataforma), sem chave.
 """
 import base64
 import json
@@ -18,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from django.db.models import Q, Sum
 from django.utils import timezone
 
-from .models import Cliente, Configuracao, Equipamento, Licenca
+from .models import Cliente, Equipamento, Licenca
 
 CHAVE_PUBLICA = "zuq5SAzP3j8fKcBBlyCxN-1XTxujM6699cyZtq8EUa4"
 PREFIXO = "MSM1"
@@ -52,43 +53,66 @@ def ler_chave(texto, chave_publica=None):
     return dados
 
 
-def ativar(texto, usuario=""):
+def ativar(texto, conta, usuario=""):
+    """Ativa uma chave na conta. A chave vale só para o código da conta (a conta
+    principal tem o código antigo da instalação, então as chaves já emitidas valem)."""
     dados = ler_chave(texto)
-    instalacao = Configuracao.atual().instalacao
-    if dados.get("inst") != instalacao:
-        raise LicencaInvalida(f"Esta licença foi emitida para a instalação {dados.get('inst')}, "
-                              f"e o código desta instalação é {instalacao}.")
+    if dados.get("inst") != conta.codigo:
+        raise LicencaInvalida(f"Esta licença foi emitida para o código {dados.get('inst')}, "
+                              f"e o código desta conta é {conta.codigo}.")
     validade = date.fromisoformat(dados["val"]) if dados.get("val") else None
     if validade and validade < timezone.localdate():
         raise LicencaInvalida(f"Esta licença venceu em {validade:%d/%m/%Y}.")
     if Licenca.objects.filter(codigo=dados["id"]).exists():
-        raise LicencaInvalida(f"A licença {dados['id']} já está ativada nesta instalação.")
+        raise LicencaInvalida(f"A licença {dados['id']} já foi ativada.")
     return Licenca.objects.create(
-        codigo=dados["id"], chave="".join(texto.split()), titular=str(dados.get("tit") or "")[:150],
+        conta=conta, codigo=dados["id"], chave="".join(texto.split()), titular=str(dados.get("tit") or "")[:150],
         clientes=dados["cli"], validade=validade,
         emitida_em=date.fromisoformat(dados["emi"]) if dados.get("emi") else None,
         ativada_por=usuario[:150])
 
 
-def vigentes():
-    return Licenca.objects.filter(Q(validade__isnull=True) | Q(validade__gte=timezone.localdate()))
+def liberar(conta, clientes, validade=None, titular="", usuario=""):
+    """O dono libera clientes direto na conta (sem chave para copiar e colar)."""
+    import secrets
+    if not clientes or clientes < 1:
+        raise LicencaInvalida("Libere pelo menos 1 cliente.")
+    if validade and validade < timezone.localdate():
+        raise LicencaInvalida("A validade não pode estar no passado.")
+    hoje = timezone.localdate()
+    return Licenca.objects.create(
+        conta=conta, codigo=f"D{hoje:%y%m}-{secrets.token_hex(3).upper()}", chave="",
+        titular=(titular or conta.nome)[:150], clientes=int(clientes), validade=validade, emitida_em=hoje,
+        ativada_por=usuario[:150])
 
 
-def situacao():
-    liberados = vigentes().aggregate(n=Sum("clientes"))["n"] or 0
+def vigentes(conta):
+    return Licenca.objects.filter(Q(validade__isnull=True) | Q(validade__gte=timezone.localdate()), conta=conta)
+
+
+def situacao(conta):
+    liberados = vigentes(conta).aggregate(n=Sum("clientes"))["n"] or 0
     demo = liberados == 0
     return {
         "demo": demo,
+        "suspensa": conta.suspensa,
         "clientes_limite": DEMO_CLIENTES if demo else liberados,
-        "clientes_usados": Cliente.objects.filter(ativo=True).count(),
+        "clientes_liberados": liberados,
+        "clientes_usados": Cliente.objects.filter(conta=conta, ativo=True).count(),
         "equipamentos_limite": DEMO_EQUIPAMENTOS if demo else None,
-        "equipamentos_usados": Equipamento.objects.filter(ativo=True, cliente__ativo=True).count(),
+        "equipamentos_usados": Equipamento.objects.filter(cliente__conta=conta, ativo=True,
+                                                          cliente__ativo=True).count(),
     }
 
 
-def bloqueio_clientes(novos=1, s=None):
-    """Mensagem de bloqueio, ou "" se pode ativar mais `novos` clientes."""
-    s = s or situacao()
+MSG_SUSPENSA = "Esta conta está suspensa: cadastros novos ficam bloqueados. Fale com a E-Monitor."
+
+
+def bloqueio_clientes(conta, novos=1, s=None):
+    """Mensagem de bloqueio, ou "" se a conta pode ativar mais `novos` clientes."""
+    s = s or situacao(conta)
+    if s["suspensa"]:
+        return MSG_SUSPENSA
     if s["clientes_usados"] + novos <= s["clientes_limite"]:
         return ""
     if s["demo"]:
@@ -98,11 +122,65 @@ def bloqueio_clientes(novos=1, s=None):
             "Cada cliente novo precisa de uma licença: ative outra em Configurações.")
 
 
-def bloqueio_equipamentos(novos=1, s=None):
-    s = s or situacao()
+def bloqueio_equipamentos(conta, novos=1, s=None):
+    s = s or situacao(conta)
+    if s["suspensa"]:
+        return MSG_SUSPENSA
     if s["equipamentos_limite"] is None or s["equipamentos_usados"] + novos <= s["equipamentos_limite"]:
         return ""
     livres = max(s["equipamentos_limite"] - s["equipamentos_usados"], 0)
     return (f"A versão de demonstração monitora até {DEMO_EQUIPAMENTOS} equipamentos "
             f"({'nenhum disponível' if not livres else f'{livres} disponível' + ('is' if livres > 1 else '')}). "
             "Ative uma licença em Configurações para cadastrar mais.")
+
+
+# ------------------------------------------------------------------ emissão (só quem vende)
+def pode_emitir(user):
+    """Gerador de licenças: só para o dono da plataforma."""
+    from .contas import e_dono
+    return e_dono(user)
+
+
+def _chave_privada():
+    from cryptography.hazmat.primitives import serialization
+    from django.conf import settings
+    caminho = settings.MONITOR["LICENCA_CHAVE_PRIVADA"]
+    if not caminho.exists():
+        raise LicencaInvalida(f"A chave privada de licenças não está neste servidor ({caminho}).")
+    privada = serialization.load_pem_private_key(caminho.read_bytes(), password=None)
+    publica = privada.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    if base64.urlsafe_b64encode(publica).decode().rstrip("=") != CHAVE_PUBLICA:
+        raise LicencaInvalida("A chave privada deste servidor não é a par da chave pública do sistema.")
+    return privada
+
+
+def chave_privada_ok():
+    try:
+        _chave_privada()
+        return ""
+    except (LicencaInvalida, ValueError) as exc:
+        return str(exc)
+
+
+def emitir(instalacao, clientes, titular="", validade=None, usuario=""):
+    """Gera e registra uma licença. Mesmo formato do ferramentas/gerar_licenca.py."""
+    import re
+    import secrets
+
+    from .models import LicencaEmitida
+    instalacao = (instalacao or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}", instalacao):
+        raise LicencaInvalida("Código da conta inválido: use o formato XXXX-XXXX-XXXX.")
+    if not clientes or clientes < 1:
+        raise LicencaInvalida("A licença precisa liberar pelo menos 1 cliente.")
+    privada = _chave_privada()
+    hoje = timezone.localdate()
+    dados = {"v": 1, "id": f"L{hoje:%y%m}-{secrets.token_hex(3).upper()}", "inst": instalacao,
+             "cli": int(clientes), "tit": (titular or "").strip()[:150],
+             "val": validade.isoformat() if validade else None, "emi": hoje.isoformat()}
+    corpo = json.dumps(dados, ensure_ascii=False, separators=(",", ":")).encode()
+    b = lambda x: base64.urlsafe_b64encode(x).decode().rstrip("=")
+    chave = f"{PREFIXO}.{b(corpo)}.{b(privada.sign(PREFIXO.encode() + b'.' + corpo))}"
+    return LicencaEmitida.objects.create(codigo=dados["id"], instalacao=instalacao, clientes=dados["cli"],
+                                         titular=dados["tit"], validade=validade, chave=chave,
+                                         emitida_por=usuario[:150])

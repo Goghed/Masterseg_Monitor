@@ -1,0 +1,155 @@
+{% extends "monitor/plataforma/base.html" %}
+{% block titulo %}{{ conta.nome }}{% endblock %}
+{% block cad %}
+<a class="voltar" href="{% url 'plataforma' %}">Voltar para as contas</a>
+<div class="cad-cab">
+  <div>
+    <h1 class="titulo-tela">{{ conta.nome }}{% if conta.suspensa %} <span class="etiqueta etiqueta-perigo">Suspensa</span>{% endif %}</h1>
+    <p class="bloco-resumo"><span class="mono">{{ conta.codigo }}</span>{% if conta.responsavel %} · {{ conta.responsavel }}{% endif %}{% if conta.telefone %} · {{ conta.telefone }}{% endif %}{% if conta.email %} · {{ conta.email }}{% endif %}</p>
+  </div>
+  <div class="cad-acoes">
+    <a class="cad-botao" href="{% url 'plat_conta_editar' conta.pk %}">Editar dados</a>
+    {% if not conta.principal %}
+    <form method="post" action="{% url 'plat_entrar' conta.pk %}">{% csrf_token %}
+      <input type="hidden" name="ir" value="cad_clientes">
+      <button class="cad-botao" type="submit" title="Abre os cadastros desta conta para conferir">Conferir cadastros</button></form>
+    <form method="post" action="{% url 'plat_entrar' conta.pk %}">{% csrf_token %}
+      <button class="cad-botao cad-botao-forte" type="submit">Entrar na conta</button></form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="cad-grade com-lateral">
+  <div class="cad-form">
+    <section class="cad-secao lic-situacao" data-demo="{{ s.demo|yesno:'true,false' }}">
+      <legend>Uso e licença</legend>
+      <div class="lic-uso">
+        <div><p><span>Clientes ativos</span><b>{{ s.clientes_usados }} de {{ s.clientes_limite }}{% if s.demo %} (demonstração){% endif %}</b></p></div>
+        <div><p><span>Equipamentos monitorados</span><b>{{ s.equipamentos_usados }}{% if s.equipamentos_limite is not None %} de {{ s.equipamentos_limite }}{% endif %}</b></p></div>
+      </div>
+    </section>
+
+    <section class="cad-secao">
+      <legend>Próximas instalações</legend>
+      {% if proximas %}
+      <p class="cad-nota">Clientes cadastrados cujo agente ainda não se comunicou, ou com instalação marcada para os próximos dias.</p>
+      <div class="cad-tabela-rolagem"><table class="cad-tabela">
+        <thead><tr><th>Cliente</th><th>Prevista para</th><th>Equipamentos</th><th>Situação</th></tr></thead>
+        <tbody>{% for i in proximas %}<tr>
+          <td><b>{{ i.cliente.nome }}</b><span class="cad-sub">{{ i.cliente.chave }}{% if i.cliente.cidade %} · {{ i.cliente.cidade }}{% endif %}</span></td>
+          <td>{% if i.cliente.instalacao_prevista %}{{ i.cliente.instalacao_prevista|date:"d/m/Y" }}{% if i.cliente.instalacao_prevista < hoje %} <span class="plat-ruim">(atrasada)</span>{% endif %}{% else %}<span class="cad-sub">sem data</span>{% endif %}</td>
+          <td class="num">{{ i.cliente.n_equip }}{% if i.nunca_testados %}<span class="cad-sub">{{ i.nunca_testados }} ainda sem teste</span>{% endif %}</td>
+          <td><span class="st st-{{ i.estado.0 }}"></span>{{ i.estado.1 }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="cad-nada">Nenhuma instalação pendente: todos os clientes já estão comunicando.</p>{% endif %}
+    </section>
+
+    <section class="cad-secao">
+      <legend>Clientes ({{ clientes|length }})</legend>
+      {% if clientes %}
+      <div class="cad-tabela-rolagem"><table class="cad-tabela">
+        <thead><tr><th>Cliente</th><th>Equipamentos</th><th>Agente</th><th>Versão</th><th>Cadastrado em</th></tr></thead>
+        <tbody>{% for i in clientes %}<tr{% if not i.cliente.ativo %} class="inativo"{% endif %}>
+          <td><b>{{ i.cliente.nome }}</b>{% if i.cliente.gold %} <span class="etiqueta etiqueta-gold">GOLD</span>{% endif %}
+            <span class="cad-sub">{{ i.cliente.chave }}{% if i.cliente.cidade %} · {{ i.cliente.cidade }}{% endif %}{% if not i.cliente.ativo %} · inativo{% endif %}</span></td>
+          <td class="num">{{ i.cliente.n_equip }}{% if i.cliente.n_cadastrados != i.cliente.n_equip %}<span class="cad-sub">{{ i.cliente.n_cadastrados }} cadastrados</span>{% endif %}</td>
+          <td><span class="st st-{{ i.estado.0 }}"></span>{{ i.estado.1 }}</td>
+          <td>{{ i.versoes|join:", "|default:"—" }}</td>
+          <td>{{ i.cliente.criado_em|date:"d/m/Y" }}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="cad-nada">Esta conta ainda não cadastrou clientes.</p>{% endif %}
+    </section>
+
+    <section class="cad-secao">
+      <legend>Licenças</legend>
+      {% if licencas %}
+      <div class="cad-tabela-rolagem"><table class="cad-tabela">
+        <thead><tr><th>Código</th><th>Clientes</th><th>Validade</th><th>Ativada em</th><th>Situação</th><th></th></tr></thead>
+        <tbody>{% for l in licencas %}<tr>
+          <td class="mono">{{ l.codigo }}</td><td class="num">{{ l.clientes }}</td>
+          <td>{{ l.validade|date:"d/m/Y"|default:"Sem validade" }}</td>
+          <td>{{ l.ativada_em|date:"d/m/Y H:i" }}{% if l.ativada_por %}<span class="cad-sub">por {{ l.ativada_por }}</span>{% endif %}</td>
+          <td><span class="st st-{% if l.vigente %}online{% else %}offline{% endif %}"></span>{% if l.vigente %}Vigente{% else %}Vencida{% endif %}</td>
+          <td><form method="post" data-confirmar="Remover a licença {{ l.codigo }} de {{ conta.nome }}? Os clientes que ela libera deixam de contar.">
+            {% csrf_token %}<input type="hidden" name="acao" value="remover_licenca"><input type="hidden" name="licenca" value="{{ l.pk }}">
+            <button class="cad-link cad-link-perigo" type="submit">Remover</button></form></td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="cad-nada">Nenhuma licença: a conta está na demonstração (1 cliente e 3 equipamentos).</p>{% endif %}
+    </section>
+
+    {% if not conta.principal %}
+    <section class="cad-secao">
+      <legend>Pagamentos</legend>
+      {% if pagamentos %}
+      <div class="cad-tabela-rolagem"><table class="cad-tabela">
+        <thead><tr><th>Pago em</th><th>Valor</th><th>Libera até</th><th>Observação</th><th></th></tr></thead>
+        <tbody>{% for p in pagamentos %}<tr>
+          <td>{{ p.pago_em|date:"d/m/Y" }}<span class="cad-sub">por {{ p.registrado_por|default:"—" }}</span></td>
+          <td class="num">R$ {{ p.valor }}</td><td>{{ p.referente_ate|date:"d/m/Y" }}</td><td>{{ p.observacao|default:"—" }}</td>
+          <td><form method="post" data-confirmar="Excluir este pagamento?">{% csrf_token %}
+            <input type="hidden" name="acao" value="excluir_pagamento"><input type="hidden" name="pagamento" value="{{ p.pk }}">
+            <button class="cad-link cad-link-perigo" type="submit">Excluir</button></form></td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      {% else %}<p class="cad-nada">Nenhum pagamento registrado.</p>{% endif %}
+    </section>
+    {% endif %}
+
+    <section class="cad-secao">
+      <legend>Usuários ({{ usuarios|length }})</legend>
+      <ul class="plat-usuarios">{% for u in usuarios %}
+        <li{% if not u.is_active %} class="inativo"{% endif %}><b>{{ u.username }}</b> <span class="cad-sub">{{ u.get_full_name|default:"" }} {% if u.is_staff %}edita cadastros{% else %}só monitoramento{% endif %}{% if not u.is_active %} · bloqueado{% endif %} · último acesso {{ u.last_login|date:"d/m/Y H:i"|default:"nunca" }}</span></li>
+      {% empty %}<li class="cad-nada">Nenhum usuário.</li>{% endfor %}</ul>
+      {% if not conta.principal %}<p class="cad-nota">Para criar ou trocar a senha de um usuário desta conta, entre na conta e use Cadastros &gt; Usuários.</p>{% endif %}
+    </section>
+  </div>
+
+  <aside class="cad-lateral">
+    {% if not conta.principal %}
+    <section class="painel">
+      <div class="painel-cab"><h2>Mensalidade</h2></div>
+      <p class="plat-pag plat-pag-grande" data-pag="{{ pagamento.0 }}">{{ pagamento.1 }}</p>
+      <p class="cad-nota">{% if conta.mensalidade %}R$ {{ conta.mensalidade }}{% if conta.dia_vencimento %}, vence todo dia {{ conta.dia_vencimento }}{% endif %}.{% else %}Sem valor de mensalidade: edite os dados da conta.{% endif %}</p>
+      <form class="cad-form" method="post">{% csrf_token %}
+        <input type="hidden" name="acao" value="pagamento">
+        <div class="campo"><label for="valor">Valor recebido (R$)</label>
+          <input id="valor" name="valor" required inputmode="decimal" value="{{ conta.mensalidade|default_if_none:'' }}"></div>
+        <div class="campo"><label for="pago_em">Pago em</label><input id="pago_em" name="pago_em" type="date" value="{{ hoje|date:'Y-m-d' }}"></div>
+        <div class="campo"><label for="referente_ate">Libera até</label>
+          <input id="referente_ate" name="referente_ate" type="date" required value="{{ proximo_venc|date:'Y-m-d' }}">
+          <p class="campo-ajuda">A mensalidade fica em dia até esta data.</p></div>
+        <div class="campo"><label for="observacao">Observação</label><input id="observacao" name="observacao" maxlength="200" placeholder="Ex.: Pix, boleto 123"></div>
+        <div class="cad-acoes"><button class="cad-botao cad-botao-forte" type="submit">Registrar pagamento</button></div>
+      </form>
+      <form method="post" data-confirmar="{% if conta.suspensa %}Reativar a conta?{% else %}Suspender a conta? O monitoramento continua, mas ela não cadastra nada novo.{% endif %}">{% csrf_token %}
+        <input type="hidden" name="acao" value="suspender">
+        <button class="cad-link{% if not conta.suspensa %} cad-link-perigo{% endif %}" type="submit">{% if conta.suspensa %}Reativar conta{% else %}Suspender conta{% endif %}</button>
+      </form>
+    </section>
+    {% endif %}
+
+    <form class="painel cad-form" method="post">{% csrf_token %}
+      <input type="hidden" name="acao" value="liberar">
+      <div class="painel-cab"><h2>Liberar clientes</h2></div>
+      <p class="cad-nota">Ativa na hora, sem chave para copiar. Soma com as licenças que a conta já tem.</p>
+      <div class="campo"><label for="clientes">Quantos clientes</label><input id="clientes" name="clientes" type="number" min="1" max="100000" value="1" required></div>
+      <div class="campo"><label for="validade">Validade (opcional)</label><input id="validade" name="validade" type="date">
+        <p class="campo-ajuda">Em branco: não expira.</p></div>
+      <div class="cad-acoes"><button class="cad-botao cad-botao-forte" type="submit">Liberar</button></div>
+    </form>
+
+    <form class="painel cad-form" method="post">{% csrf_token %}
+      <input type="hidden" name="acao" value="ativar_chave">
+      <div class="painel-cab"><h2>Ativar uma chave</h2></div>
+      <div class="campo campo-textarea"><label for="chave">Chave de licença</label>
+        <textarea id="chave" name="chave" rows="3" required spellcheck="false" class="mono" placeholder="MSM1.…"></textarea></div>
+      <div class="cad-acoes"><button class="cad-botao" type="submit">Ativar nesta conta</button></div>
+    </form>
+
+    {% if conta.observacoes %}<section class="painel"><div class="painel-cab"><h2>Observações</h2></div><p class="cad-nota">{{ conta.observacoes|linebreaksbr }}</p></section>{% endif %}
+  </aside>
+</div>
+{% endblock %}

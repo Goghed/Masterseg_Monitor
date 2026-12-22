@@ -1,3 +1,5 @@
 requests>=2.31
+# Confere a assinatura das atualizações automáticas (agente Windows .exe):
+cryptography>=42
 # Só para MikroTik com RouterOS 6 (API clássica 8728):
 # librouteros>=3.2

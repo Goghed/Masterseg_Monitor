@@ -1,4 +1,4 @@
-{% extends "monitor/cadastros/base.html" %}
+{% extends base|default:"monitor/cadastros/base.html" %}
 {% block titulo %}{{ titulo }}{% endblock %}
 {% block cad %}
 <a class="voltar" href="{{ voltar }}">{{ rotulo_voltar|default:"Voltar para a lista" }}</a>

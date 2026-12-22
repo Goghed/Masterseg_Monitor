@@ -24,9 +24,10 @@ from django.utils import timezone
 from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
+from .contas import conta as conta_de, e_dono
 from .forms import AgenteForm, ClienteForm, EquipamentoForm, LinkWANFormSet, UsuarioForm, criar_lote
 from . import licenca
-from .models import Agente, Cliente, Configuracao, Equipamento, Licenca, Status, gerar_token
+from .models import Agente, Cliente, Configuracao, Equipamento, Licenca, PerfilUsuario, Status, gerar_token
 
 POR_PAGINA = 50
 
@@ -53,7 +54,7 @@ def _filtro(request, nome, rotulo, opcoes):
 
 def _filtro_clientes(request):
     return _filtro(request, "cliente", "Cliente",
-                   Cliente.objects.order_by("chave").values_list("pk", "chave"))
+                   Cliente.objects.filter(conta=conta_de(request)).order_by("chave").values_list("pk", "chave"))
 
 
 FILTRO_ATIVO = [("1", "Ativos"), ("0", "Inativos")]
@@ -120,13 +121,13 @@ def inicio(request):
 SECOES_CLIENTE = [
     ("Identificação", ["chave", "nome", "cidade", "endereco"], "", ""),
     ("Contato", ["contato_nome", "contato_telefone"], "", ""),
-    ("Operação", ["gold", "portaria_remota", "ativo", "observacoes"], "", ""),
+    ("Operação", ["gold", "portaria_remota", "instalacao_prevista", "ativo", "observacoes"], "", ""),
 ]
 
 
 @staff
 def clientes(request):
-    qs = _aplicar_ativo(request, Cliente.objects.annotate(
+    qs = _aplicar_ativo(request, Cliente.objects.filter(conta=conta_de(request)).annotate(
         n_equip=Count("equipamentos", distinct=True), n_agentes=Count("agentes", distinct=True))
         .order_by("chave"))
 
@@ -151,8 +152,9 @@ def clientes(request):
 
 @staff
 def cliente_form(request, pk=None):
-    obj = get_object_or_404(Cliente, pk=pk) if pk else None
-    form = ClienteForm(request.POST or None, instance=obj)
+    conta = conta_de(request)
+    obj = get_object_or_404(Cliente, pk=pk, conta=conta) if pk else None
+    form = ClienteForm(request.POST or None, instance=obj, conta=conta)
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
             obj_salvo = form.save()
@@ -172,7 +174,7 @@ def cliente_form(request, pk=None):
                 "secoes": _secoes(form, SECOES_CLIENTE), "voltar": reverse("cad_clientes"),
                 "rotulo_salvar": "Salvar dados do cliente" if obj else "Criar cliente e cadastrar equipamentos"}
     if not obj and request.method == "GET":
-        contexto["aviso"] = licenca.bloqueio_clientes()
+        contexto["aviso"] = licenca.bloqueio_clientes(conta)
     if obj:
         contexto["excluir_url"] = reverse("cad_cliente_excluir", args=[obj.pk])
         contexto["agentes"] = obj.agentes.order_by("nome")
@@ -201,7 +203,7 @@ def _url_equipamentos(cliente_id):
 
 @staff
 def cliente_excluir(request, pk):
-    obj = get_object_or_404(Cliente, pk=pk)
+    obj = get_object_or_404(Cliente, pk=pk, conta=conta_de(request))
     return _excluir(
         request, aba="clientes", objeto=obj, tipo="cliente", voltar=reverse("cad_clientes"),
         consequencias=[_qtd(obj.agentes.count(), "agente", "agentes"),
@@ -220,7 +222,7 @@ SECOES_AGENTE = [
 
 @staff
 def agentes(request):
-    qs = _aplicar_ativo(request, Agente.objects.select_related("cliente")
+    qs = _aplicar_ativo(request, Agente.objects.filter(cliente__conta=conta_de(request)).select_related("cliente")
                         .order_by("cliente__chave", "nome"))
     if cid := _cliente_get(request):
         qs = qs.filter(cliente_id=cid)
@@ -254,8 +256,9 @@ def _agente_ini(request, agente):
 
 @staff
 def agente_form(request, pk=None):
-    obj = get_object_or_404(Agente.objects.select_related("cliente"), pk=pk) if pk else None
-    form = AgenteForm(request.POST or None, instance=obj,
+    conta = conta_de(request)
+    obj = get_object_or_404(Agente.objects.select_related("cliente"), pk=pk, cliente__conta=conta) if pk else None
+    form = AgenteForm(request.POST or None, instance=obj, conta=conta,
                       initial={"cliente": _cliente_get(request)} if not obj else None)
     if request.method == "POST" and form.is_valid():
         obj_salvo = form.save()
@@ -308,6 +311,7 @@ ARQUIVOS_PACOTE = [
     ("agente.py", "agente.py"),
     ("verificacoes.py", "verificacoes.py"),
     ("receptor.py", "receptor.py"),
+    ("fotos.py", "fotos.py"),
     ("requirements.txt", "requirements.txt"),
 ]
 TEXTO_WINDOWS = {".bat", ".ps1", ".txt", ".ini"}
@@ -323,7 +327,7 @@ def agente_pacote(request, pk):
     """Instalador do agente com o agente.ini deste agente já dentro.
     Com o .exe enviado em Configurações: um arquivo só, é só dar dois cliques.
     Sem ele (ou com ?formato=zip): zip com o agente e o instalar.bat."""
-    agente = get_object_or_404(Agente.objects.select_related("cliente"), pk=pk)
+    agente = get_object_or_404(Agente.objects.select_related("cliente"), pk=pk, cliente__conta=conta_de(request))
     exe = caminho_instalador_exe()
     if exe.exists() and request.GET.get("formato") != "zip":
         ini = (f"; Gerado pela plataforma em {_data(timezone.now())} para {agente.nome} ({agente.cliente.chave}).\n"
@@ -365,7 +369,7 @@ def agente_pacote(request, pk):
 @require_POST
 @staff
 def agente_token(request, pk):
-    obj = get_object_or_404(Agente, pk=pk)
+    obj = get_object_or_404(Agente, pk=pk, cliente__conta=conta_de(request))
     obj.token = gerar_token()
     obj.save(update_fields=["token"])
     messages.warning(request, "Token novo gerado. O agente instalado para de funcionar até receber "
@@ -375,7 +379,7 @@ def agente_token(request, pk):
 
 @staff
 def agente_excluir(request, pk):
-    obj = get_object_or_404(Agente, pk=pk)
+    obj = get_object_or_404(Agente, pk=pk, cliente__conta=conta_de(request))
     n = obj.equipamentos.count()
     return _excluir(
         request, aba="agentes", objeto=obj, tipo="agente", voltar=reverse("cad_agentes"),
@@ -406,12 +410,13 @@ def equipamentos(request):
 
 @staff
 def equipamento_form(request, pk=None):
-    obj = get_object_or_404(Equipamento.objects.select_related("cliente"), pk=pk) if pk else None
+    conta = conta_de(request)
+    obj = get_object_or_404(Equipamento.objects.select_related("cliente"), pk=pk, cliente__conta=conta) if pk else None
     copiar = request.GET.get("copiar", "")
-    origem = (Equipamento.objects.select_related("cliente").filter(pk=copiar).first()
+    origem = (Equipamento.objects.select_related("cliente").filter(pk=copiar, cliente__conta=conta).first()
               if not obj and copiar.isdigit() else None)
     cliente = (obj or origem).cliente if (obj or origem) else Cliente.objects.filter(
-        pk=_cliente_get(request)).first()
+        pk=_cliente_get(request), conta=conta).first()
     dados = request.POST or None
     if origem:
         # Mesma configuração do original; nome e IP ficam em branco para preencher.
@@ -419,7 +424,8 @@ def equipamento_form(request, pk=None):
                                                 if f not in ("nome", "ip")])
     else:
         inicial = {"categoria": request.GET.get("categoria")} if request.GET.get("categoria") else {}
-    form = EquipamentoForm(dados, instance=obj, cliente=cliente, initial=inicial or None, copiar_de=origem)
+    form = EquipamentoForm(dados, instance=obj, cliente=cliente, initial=inicial or None, copiar_de=origem,
+                           conta=conta)
     links = LinkWANFormSet(dados, instance=obj or Equipamento(), prefix="links",
                            initial=_links_iniciais(origem) if origem and not dados else None)
     if origem and not dados:
@@ -448,7 +454,7 @@ def equipamento_form(request, pk=None):
                 "subtitulo": f"{cliente.chave} · {cliente.nome}" if cliente else "",
                 "aviso": (f"Copiando a configuração de “{origem.nome}” ({origem.ip}), inclusive usuário e "
                           "senha. Informe o nome e o IP do novo equipamento.") if origem else (
-                    licenca.bloqueio_equipamentos() if not obj and request.method == "GET" else ""),
+                    licenca.bloqueio_equipamentos(conta) if not obj and request.method == "GET" else ""),
                 "secoes": _secoes(form, definicao), "salvar_outro": True,
                 "tem_links": bool(obj and obj.links.exists()),
                 "interfaces_roteador": (obj.detalhes or {}).get("interfaces") or [] if obj else [],
@@ -475,7 +481,7 @@ def equipamento_form(request, pk=None):
 
 @staff
 def equipamento_excluir(request, pk):
-    obj = get_object_or_404(Equipamento, pk=pk)
+    obj = get_object_or_404(Equipamento, pk=pk, cliente__conta=conta_de(request))
     n = obj.dependentes.count()
     return _excluir(
         request, aba="clientes", objeto=obj, tipo="equipamento",
@@ -495,9 +501,17 @@ SECOES_USUARIO = [
 ]
 
 
+def usuarios_da_conta(conta):
+    """Usuários da conta. Quem não tem perfil é da conta principal."""
+    filtro = Q(perfil__conta=conta)
+    if conta.principal:
+        filtro |= Q(perfil__isnull=True)
+    return User.objects.filter(filtro)
+
+
 @staff
 def usuarios(request):
-    qs = _aplicar_ativo(request, User.objects.order_by("username"), campo="is_active")
+    qs = _aplicar_ativo(request, usuarios_da_conta(conta_de(request)).order_by("username"), campo="is_active")
 
     def linha(u):
         return {"url": reverse("cad_usuario", args=[u.pk]), "inativo": not u.is_active, "celulas": [
@@ -519,7 +533,8 @@ def usuarios(request):
 
 @staff
 def usuario_form(request, pk=None):
-    obj = get_object_or_404(User, pk=pk) if pk else None
+    conta = conta_de(request)
+    obj = get_object_or_404(usuarios_da_conta(conta), pk=pk) if pk else None
     form = UsuarioForm(request.POST or None, instance=obj)
     proprio = obj is not None and obj.pk == request.user.pk
     if proprio:
@@ -528,7 +543,10 @@ def usuario_form(request, pk=None):
             form.fields[campo].disabled = True
             form.fields[campo].help_text = "Outro usuário com acesso aos cadastros pode alterar isto."
     if request.method == "POST" and form.is_valid():
-        usuario = form.save()
+        with transaction.atomic():
+            usuario = form.save()
+            if not obj:
+                PerfilUsuario.objects.create(usuario=usuario, conta=conta)
         if proprio and form.cleaned_data.get("senha1"):
             update_session_auth_hash(request, usuario)  # não derruba a própria sessão
         messages.success(request, f"Usuário “{usuario.username}” salvo.")
@@ -544,7 +562,7 @@ def usuario_form(request, pk=None):
 
 @staff
 def usuario_excluir(request, pk):
-    obj = get_object_or_404(User, pk=pk)
+    obj = get_object_or_404(usuarios_da_conta(conta_de(request)), pk=pk)
     if obj.pk == request.user.pk:
         messages.error(request, "Você não pode excluir o próprio usuário.")
         return redirect("cad_usuarios")
@@ -555,58 +573,45 @@ def usuario_excluir(request, pk):
 # ---------------------------------------------------------------- configurações e licença
 @staff
 def configuracoes(request):
-    config = Configuracao.atual()
+    conta = conta_de(request)
     if request.method == "POST":
         acao = request.POST.get("acao")
         if acao == "ativar":
             try:
-                lic = licenca.ativar(request.POST.get("chave", ""), request.user.get_username())
+                lic = licenca.ativar(request.POST.get("chave", ""), conta, request.user.get_username())
             except licenca.LicencaInvalida as exc:
                 messages.error(request, str(exc))
             else:
                 messages.success(request, f"Licença {lic.codigo} ativada: {_qtd(lic.clientes, 'cliente liberado', 'clientes liberados')}.")
         elif acao == "empresa":
-            config.empresa = request.POST.get("empresa", "").strip()[:150]
-            config.save(update_fields=["empresa"])
-            messages.success(request, "Dados da empresa salvos.")
-        elif acao == "instalador" and request.user.is_superuser:
-            arquivo = request.FILES.get("exe")
-            if not arquivo or arquivo.size > INSTALADOR_MAX:
-                messages.error(request, "Escolha o E-Monitor-Agente-Instalador.exe (até 80 MB).")
-            else:
-                dados = arquivo.read()
-                if dados[:2] != b"MZ" or MARCADOR_CONFIG in dados:
-                    messages.error(request, "Esse arquivo não é o instalador gerado pelo gerar_instalador.bat.")
-                else:
-                    destino = caminho_instalador_exe()
-                    destino.parent.mkdir(parents=True, exist_ok=True)
-                    temp = destino.with_suffix(".tmp")
-                    temp.write_bytes(dados)
-                    temp.replace(destino)
-                    messages.success(request, "Instalador do agente atualizado. O link “Instalador” de cada agente "
-                                              "já baixa o .exe novo.")
-        elif acao == "remover" and request.user.is_superuser:
-            lic = Licenca.objects.filter(pk=request.POST.get("licenca")).first()
+            nome = request.POST.get("empresa", "").strip()[:150]
+            if nome:
+                conta.nome = nome
+                conta.save(update_fields=["nome"])
+                if conta.principal:
+                    Configuracao.objects.filter(pk=Configuracao.atual().pk).update(empresa=nome)
+                messages.success(request, "Dados da empresa salvos.")
+        elif acao == "remover" and e_dono(request.user):
+            lic = Licenca.objects.filter(pk=request.POST.get("licenca"), conta=conta).first()
             if lic:
                 lic.delete()
-                messages.warning(request, f"Licença {lic.codigo} removida desta instalação.")
+                messages.warning(request, f"Licença {lic.codigo} removida desta conta.")
         return redirect("cad_configuracoes")
 
-    s = licenca.situacao()
+    s = licenca.situacao(conta)
     pct = lambda usados, limite: min(100, round(100 * usados / limite)) if limite else 0
     return render(request, "monitor/cadastros/configuracoes.html", {
-        "aba": "configuracoes", "config": config, "s": s,
+        "aba": "configuracoes", "conta": conta, "s": s,
         "pct_clientes": pct(s["clientes_usados"], s["clientes_limite"]),
         "pct_equip": pct(s["equipamentos_usados"], s["equipamentos_limite"]),
         "excedido": s["clientes_usados"] > s["clientes_limite"] or (
             s["equipamentos_limite"] is not None and s["equipamentos_usados"] > s["equipamentos_limite"]),
-        "licencas": Licenca.objects.all(), "demo_clientes": licenca.DEMO_CLIENTES,
-        "instalador": _info_instalador(),
-        "demo_equip": licenca.DEMO_EQUIPAMENTOS,
+        "licencas": conta.licencas.all(), "demo_clientes": licenca.DEMO_CLIENTES,
+        "demo_equip": licenca.DEMO_EQUIPAMENTOS, "pode_remover": e_dono(request.user),
     })
 
 
-def _info_instalador():
+def info_instalador():
     exe = caminho_instalador_exe()
     if not exe.exists():
         return None

@@ -773,3 +773,31 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .desemp-linha { flex-wrap: nowrap; }
 .cam-sem-foto { display: flex; align-items: center; justify-content: center; padding: 10px 14px; text-align: center;
   font-size: 12px; line-height: 1.35; color: var(--texto-3); overflow: hidden; }
+.lic-chave { white-space: pre-wrap; word-break: break-all; font-size: 12.5px; }
+
+/* ---------------------------------------------------------------- plataforma (dono) e contas */
+.topo-plataforma { color: var(--acento); font-weight: 600; }
+.faixa-conta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 16px;
+  padding: 8px 20px; background: #1d3a66; border-bottom: 1px solid var(--linha-forte); font-size: 14px; }
+.faixa-conta button { background: none; border: 1px solid var(--acento); color: var(--acento); border-radius: 999px;
+  padding: 3px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.faixa-conta.faixa-aviso { background: #3d3214; border-color: #6b5520; }
+.faixa-conta.faixa-critico { background: #4a1c1c; border-color: #7a2c2a; }
+.etiqueta-perigo { border-color: #7a2c2a; color: #ffb1ab; }
+.plat-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 16px; }
+.plat-pag { font-weight: 600; font-stretch: 90%; }
+.plat-pag[data-pag="em_dia"] { color: var(--online); }
+.plat-pag[data-pag="vence_logo"] { color: var(--degradado); }
+.plat-pag[data-pag="atrasada"] { color: var(--offline); }
+.plat-pag[data-pag="sem_cobranca"] { color: var(--texto-2); font-weight: 500; }
+.plat-pag-grande { font-size: 20px; margin-bottom: 6px; }
+.plat-uso.cheio { color: var(--degradado); }
+.cad-sub.plat-ruim, .plat-ruim { color: var(--offline); }
+.cad-sub.plat-atencao, .plat-atencao { color: var(--degradado); }
+.plat-codigos { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
+.plat-codigos li { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid var(--linha); padding-bottom: 6px; }
+.plat-codigos li span { color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plat-usuarios { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.plat-usuarios li.inativo b { color: var(--texto-3); }
+.plat-usuarios .cad-sub { display: inline; }
+.plat-contas form { margin: 0; }

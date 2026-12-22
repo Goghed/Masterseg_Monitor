@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import api_agente, cadastros, views
+from . import api_agente, cadastros, plataforma, views
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
@@ -29,6 +29,16 @@ urlpatterns = [
     path("cadastros/usuarios/<int:pk>/", cadastros.usuario_form, name="cad_usuario"),
     path("cadastros/usuarios/<int:pk>/excluir/", cadastros.usuario_excluir, name="cad_usuario_excluir"),
     path("configuracoes/", cadastros.configuracoes, name="cad_configuracoes"),
+
+    # Painel do dono da plataforma (contas dos clientes dele, licenças, agente).
+    path("plataforma/", plataforma.painel, name="plataforma"),
+    path("plataforma/contas/nova/", plataforma.conta_form, name="plat_conta_nova"),
+    path("plataforma/contas/<int:pk>/", plataforma.conta_detalhe, name="plat_conta"),
+    path("plataforma/contas/<int:pk>/editar/", plataforma.conta_form, name="plat_conta_editar"),
+    path("plataforma/contas/<int:pk>/entrar/", plataforma.entrar_conta, name="plat_entrar"),
+    path("plataforma/voltar/", plataforma.voltar_conta, name="plat_voltar"),
+    path("plataforma/agente/", plataforma.agente, name="plat_agente"),
+    path("plataforma/licencas/", plataforma.gerador_licencas, name="gerador_licencas"),
     path("entrar/", auth_views.LoginView.as_view(template_name="monitor/login.html"), name="login"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
 
@@ -42,5 +52,7 @@ urlpatterns = [
     path("api/agente/relatorio/", api_agente.relatorio, name="api_agente_relatorio"),
     path("api/agente/eventos/", api_agente.eventos, name="api_agente_eventos"),
     path("api/agente/foto/<int:pk>/", api_agente.foto, name="api_agente_foto"),
+    path("api/agente/atualizacao/", api_agente.versao_disponivel, name="api_agente_atualizacao"),
+    path("api/agente/atualizacao/baixar/", api_agente.baixar_atualizacao, name="api_agente_baixar"),
     path("api/equipamento/<int:pk>/foto.jpg", views.foto_camera, name="foto_camera"),
 ]

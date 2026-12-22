@@ -1,0 +1,7 @@
+{% extends "monitor/cadastros/base.html" %}
+{% block abas %}<nav class="cad-abas" aria-label="Plataforma">
+  <a href="{% url 'plataforma' %}"{% if aba == "contas" %} aria-current="page"{% endif %}>Contas</a>
+  <a href="{% url 'plat_agente' %}"{% if aba == "agente" %} aria-current="page"{% endif %}>Agente e atualizações</a>
+  <a href="{% url 'gerador_licencas' %}"{% if aba == "gerador" %} aria-current="page"{% endif %}>Gerar licenças</a>
+  {% if user.is_superuser %}<a class="cad-abas-admin" href="{% url 'admin:index' %}">Admin do Django</a>{% endif %}
+</nav>{% endblock %}

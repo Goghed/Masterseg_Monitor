@@ -126,6 +126,13 @@ TRIAGEM_WEBHOOK=https://seu-n8n/webhook/chamado     # recebe JSON com cliente, e
 
 O webhook é o ponto para WhatsApp, Telegram ou uma originate no VitalPBX via AMI.
 
+## Contas, licenças e atualização do agente
+
+- **Contas**: cada empresa que usa a plataforma (revenda / integradora) tem uma conta, com os próprios clientes, usuários e licenças. Um usuário só enxerga a conta dele. O que existia antes das contas ficou na **conta principal** (a do dono).
+- **Dono da plataforma**: os logins em `MONITOR_DONOS` (no `.env`) veem o menu **Plataforma**: todas as contas, quantos clientes cada uma usa, mensalidade (pagamentos e "pago até"), próximas instalações, liberação de clientes e o botão **Entrar na conta** para conferir os cadastros como o cliente vê. Para qualquer outro usuário essas páginas não existem.
+- **Licença**: vale por conta. Sem licença, a conta fica na demonstração (1 cliente e 3 equipamentos). O dono libera clientes direto na página da conta, ou gera uma chave em **Gerar licenças** com o código da conta.
+- **Atualização do agente**: gere o instalador com `agente\windows\gerar_instalador.bat` no PC que tem a chave de assinatura (`%USERPROFILE%\.masterseg\agente_assinatura.pem`, fora do repositório) e publique em **Plataforma > Agente e atualizações**. Os agentes 1.0.16 ou mais novos baixam a versão, conferem a assinatura e se trocam sozinhos. O servidor não tem a chave: quem invadir a hospedagem não consegue empurrar um agente falso. Sem essa chave não dá para publicar versões novas, então guarde uma cópia em lugar seguro.
+
 ## Produção
 
 **PythonAnywhere:** siga `plataforma/deploy/PYTHONANYWHERE.md` (script de instalação, WSGI e importação dos dados prontos).

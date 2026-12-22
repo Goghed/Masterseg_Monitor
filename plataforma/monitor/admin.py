@@ -3,7 +3,7 @@ from django.utils.html import format_html
 
 from .forms import EquipamentoForm, criar_lote
 from . import licenca
-from .models import Agente, Cliente, Equipamento, Evento, LinkWAN
+from .models import Agente, Cliente, Conta, Equipamento, Evento, LinkWAN, Pagamento, PerfilUsuario
 
 
 class AgenteInline(admin.TabularInline):
@@ -13,15 +13,25 @@ class AgenteInline(admin.TabularInline):
     readonly_fields = ("ultimo_contato",)
 
 
+@admin.register(Conta)
+class ContaAdmin(admin.ModelAdmin):
+    list_display = ("nome", "codigo", "principal", "mensalidade", "pago_ate", "suspensa", "ativa")
+    search_fields = ("nome", "codigo", "documento")
+
+
+admin.site.register(Pagamento)
+admin.site.register(PerfilUsuario)
+
+
 @admin.register(Cliente)
 class ClienteAdmin(admin.ModelAdmin):
-    list_display = ("chave", "nome", "cidade", "gold", "portaria_remota", "ativo")
-    list_filter = ("ativo", "gold", "portaria_remota", "cidade")
+    list_display = ("chave", "nome", "conta", "cidade", "gold", "portaria_remota", "ativo")
+    list_filter = ("conta", "ativo", "gold", "portaria_remota", "cidade")
     search_fields = ("nome", "chave", "cidade")
     inlines = [AgenteInline]
 
     def has_add_permission(self, request):
-        return not licenca.bloqueio_clientes() and super().has_add_permission(request)
+        return not licenca.bloqueio_clientes(request.conta) and super().has_add_permission(request)
 
 
 @admin.register(Agente)

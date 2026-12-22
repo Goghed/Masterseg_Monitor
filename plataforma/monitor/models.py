@@ -24,10 +24,101 @@ GRAVIDADE_STATUS = {
 }
 
 
+def gerar_codigo_instalacao():
+    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    bruto = "".join(secrets.choice(alfabeto) for _ in range(12))
+    return "-".join(bruto[i:i + 4] for i in range(0, 12, 4))
+
+
+class Conta(models.Model):
+    """Empresa que usa a plataforma (revenda / integradora). Cada conta tem os
+    próprios clientes, usuários e licenças. A conta principal é a do dono."""
+    nome = models.CharField("empresa", max_length=150)
+    codigo = models.CharField("código da conta", max_length=20, unique=True,
+                              default=gerar_codigo_instalacao, editable=False,
+                              help_text="Vai nas chaves de licença: a chave só ativa nesta conta.")
+    principal = models.BooleanField(default=False, editable=False)
+    responsavel = models.CharField("responsável", max_length=100, blank=True)
+    documento = models.CharField("CNPJ / CPF", max_length=30, blank=True)
+    email = models.EmailField("e-mail", blank=True)
+    telefone = models.CharField(max_length=30, blank=True)
+    cidade = models.CharField(max_length=80, blank=True)
+    mensalidade = models.DecimalField("mensalidade (R$)", max_digits=10, decimal_places=2,
+                                      null=True, blank=True)
+    dia_vencimento = models.PositiveSmallIntegerField("dia do vencimento", null=True, blank=True)
+    pago_ate = models.DateField("mensalidade paga até", null=True, blank=True)
+    suspensa = models.BooleanField(
+        default=False, help_text="Bloqueia cadastros novos. O monitoramento do que já existe continua.")
+    observacoes = models.TextField("observações", blank=True)
+    ativa = models.BooleanField(default=True)
+    criada_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-principal", "nome"]
+
+    def __str__(self):
+        return self.nome
+
+    @property
+    def pagamento(self):
+        """(situação, texto): em_dia, vence_logo, atrasada ou sem_cobranca."""
+        if self.principal or not self.mensalidade:
+            return "sem_cobranca", "Sem mensalidade"
+        if not self.pago_ate:
+            return "atrasada", "Nenhum pagamento registrado"
+        dias = (self.pago_ate - timezone.localdate()).days
+        if dias < 0:
+            return "atrasada", f"Atrasada há {-dias} dia{'s' if -dias != 1 else ''}"
+        if dias <= 5:
+            return "vence_logo", ("Vence hoje" if dias == 0 else f"Vence em {dias} dia{'s' if dias != 1 else ''}")
+        return "em_dia", f"Em dia até {self.pago_ate:%d/%m/%Y}"
+
+
+def conta_principal():
+    conta = Conta.objects.filter(principal=True).first()
+    if conta:
+        return conta
+    config = Configuracao.objects.filter(pk=1).first()
+    return Conta.objects.create(principal=True, nome=(config and config.empresa) or "Minha empresa",
+                                codigo=config.instalacao if config else gerar_codigo_instalacao())
+
+
+def conta_principal_id():
+    return conta_principal().pk
+
+
+class PerfilUsuario(models.Model):
+    """Conta a que o usuário pertence. Usuário sem perfil é da conta principal."""
+    usuario = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="perfil")
+    conta = models.ForeignKey(Conta, on_delete=models.CASCADE, related_name="perfis")
+
+    def __str__(self):
+        return f"{self.usuario} → {self.conta}"
+
+
+class Pagamento(models.Model):
+    """Mensalidade recebida de uma conta."""
+    conta = models.ForeignKey(Conta, on_delete=models.CASCADE, related_name="pagamentos")
+    valor = models.DecimalField(max_digits=10, decimal_places=2)
+    pago_em = models.DateField("pago em")
+    referente_ate = models.DateField("libera até")
+    observacao = models.CharField("observação", max_length=200, blank=True)
+    registrado_por = models.CharField(max_length=150, blank=True)
+    registrado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-pago_em", "-registrado_em"]
+
+    def __str__(self):
+        return f"{self.conta} · R$ {self.valor} em {self.pago_em:%d/%m/%Y}"
+
+
 class Cliente(models.Model):
+    conta = models.ForeignKey(Conta, on_delete=models.PROTECT, related_name="clientes",
+                              default=conta_principal_id)
     nome = models.CharField(max_length=150)
     chave = models.CharField(
-        "chave de monitoramento", max_length=30, unique=True,
+        "chave de monitoramento", max_length=30,
         help_text="Código curto que identifica o cliente na busca (ex.: MS-0001).",
     )
     cidade = models.CharField(max_length=80, blank=True)
@@ -38,11 +129,15 @@ class Cliente(models.Model):
     gold = models.BooleanField("cliente GOLD", default=False,
                                help_text="Mostra a medalha dourada ao lado do nome no painel.")
     observacoes = models.TextField("observações", blank=True)
+    instalacao_prevista = models.DateField(
+        "instalação prevista", null=True, blank=True,
+        help_text="Quando o agente e os equipamentos devem entrar no ar.")
     ativo = models.BooleanField(default=True)
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["nome"]
+        constraints = [models.UniqueConstraint(fields=["conta", "chave"], name="cliente_chave_por_conta")]
 
     def __str__(self):
         return f"{self.chave} · {self.nome}"
@@ -82,6 +177,8 @@ class Agente(models.Model):
         PAUSAR = "pausar", "Pausar"
         RETOMAR = "retomar", "Retomar"
         RECARREGAR = "recarregar", "Recarregar cadastro"
+        FOTOS = "fotos", "Tirar fotos das câmeras"
+        ATUALIZAR = "atualizar", "Atualizar o agente"
 
     comando = models.CharField(max_length=20, choices=Comando.choices, blank=True)
     comando_pedido_em = models.DateTimeField(null=True, blank=True)
@@ -361,18 +458,19 @@ class Evento(models.Model):
         return self.tipo not in self.TIPOS_RECUPERACAO | self.TIPOS_INFORMATIVOS
 
 
-def gerar_codigo_instalacao():
-    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    bruto = "".join(secrets.choice(alfabeto) for _ in range(12))
-    return "-".join(bruto[i:i + 4] for i in range(0, 12, 4))
-
-
 class Configuracao(models.Model):
     """Configuração única da instalação (sempre pk=1)."""
     instalacao = models.CharField("código da instalação", max_length=20, unique=True,
                                   default=gerar_codigo_instalacao, editable=False)
     empresa = models.CharField("empresa", max_length=150, blank=True,
                                help_text="Nome da empresa que opera o monitoramento.")
+    # Agente enviado pelo dono (instalador .exe assinado): os agentes se atualizam para ele.
+    agente_versao = models.CharField(max_length=20, blank=True)
+    agente_sha256 = models.CharField(max_length=64, blank=True)
+    agente_assinatura = models.CharField(max_length=200, blank=True)
+    agente_enviado_em = models.DateTimeField(null=True, blank=True)
+    atualizacao_automatica = models.BooleanField(
+        default=True, help_text="Os agentes Windows (.exe) se atualizam sozinhos para a versão enviada.")
 
     class Meta:
         verbose_name = "configuração"
@@ -388,7 +486,9 @@ class Configuracao(models.Model):
 
 
 class Licenca(models.Model):
-    """Licença ativada. Cada uma libera um número de clientes monitorados."""
+    """Licença ativada. Cada uma libera um número de clientes monitorados na conta."""
+    conta = models.ForeignKey(Conta, on_delete=models.CASCADE, related_name="licencas",
+                              default=conta_principal_id)
     codigo = models.CharField("código", max_length=40, unique=True)
     chave = models.TextField(editable=False)
     titular = models.CharField(max_length=150, blank=True)
@@ -421,3 +521,23 @@ class FotoCamera(models.Model):
     class Meta:
         verbose_name = "foto da câmera"
         verbose_name_plural = "fotos das câmeras"
+
+
+class LicencaEmitida(models.Model):
+    """Histórico das licenças geradas pelo gerador da plataforma (quem vende)."""
+    codigo = models.CharField("código", max_length=40, unique=True)
+    instalacao = models.CharField("instalação", max_length=20)
+    clientes = models.PositiveIntegerField()
+    titular = models.CharField(max_length=150, blank=True)
+    validade = models.DateField(null=True, blank=True)
+    chave = models.TextField()
+    emitida_em = models.DateTimeField(auto_now_add=True)
+    emitida_por = models.CharField(max_length=150)
+
+    class Meta:
+        ordering = ["-emitida_em"]
+        verbose_name = "licença emitida"
+        verbose_name_plural = "licenças emitidas"
+
+    def __str__(self):
+        return f"{self.codigo} → {self.instalacao}"

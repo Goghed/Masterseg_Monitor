@@ -1,0 +1,51 @@
+{% extends "monitor/plataforma/base.html" %}
+{% block titulo %}Plataforma{% endblock %}
+{% block cad %}
+<div class="cad-cab">
+  <div>
+    <h1 class="titulo-tela">Contas</h1>
+    <p class="bloco-resumo">Empresas que usam a plataforma para monitorar os clientes delas. Só você vê esta página.</p>
+  </div>
+  <a class="cad-botao cad-botao-forte" href="{% url 'plat_conta_nova' %}">Nova conta</a>
+</div>
+
+<section class="indicadores painel plat-kpis" aria-label="Resumo">
+  <div class="ind"><p class="ind-valor">{{ kpis.contas }}</p><p class="ind-rotulo">Contas de clientes</p></div>
+  <div class="ind"><p class="ind-valor">{{ kpis.clientes }}</p><p class="ind-rotulo">Clientes monitorados</p></div>
+  <div class="ind"><p class="ind-valor">{{ kpis.equipamentos }}</p><p class="ind-rotulo">Equipamentos</p></div>
+  <div class="ind"{% if kpis.atrasadas %} data-tom="ruim"{% endif %}><p class="ind-valor">{{ kpis.atrasadas }}</p><p class="ind-rotulo">Mensalidades atrasadas</p></div>
+  <div class="ind"{% if kpis.pendentes %} data-tom="atencao"{% endif %}><p class="ind-valor">{{ kpis.pendentes }}</p><p class="ind-rotulo">Instalações pendentes</p></div>
+  <div class="ind"{% if kpis.desatualizados %} data-tom="atencao"{% endif %}><p class="ind-valor">{{ kpis.desatualizados }}</p>
+    <p class="ind-rotulo">Agentes desatualizados{% if config.agente_versao %} (atual {{ config.agente_versao }}){% endif %}</p></div>
+</section>
+
+<div class="cad-tabela-caixa">
+  <table class="cad-tabela plat-contas">
+    <thead><tr><th>Conta</th><th>Clientes</th><th>Equipamentos</th><th>Agentes</th><th>Instalações pendentes</th><th>Mensalidade</th><th></th></tr></thead>
+    <tbody>
+    {% for l in linhas %}
+      <tr data-href="{% url 'plat_conta' l.conta.pk %}"{% if not l.conta.ativa %} class="inativo"{% endif %}>
+        <td><a class="cad-abrir" href="{% url 'plat_conta' l.conta.pk %}">{{ l.conta.nome }}</a>
+          {% if l.conta.principal %}<span class="etiqueta">Sua conta</span>{% endif %}
+          {% if l.conta.suspensa %}<span class="etiqueta etiqueta-perigo">Suspensa</span>{% endif %}
+          <span class="cad-sub mono">{{ l.conta.codigo }}{% if l.conta.responsavel %} · {{ l.conta.responsavel }}{% endif %}</span></td>
+        <td class="num"><span class="plat-uso{% if l.cheio %} cheio{% endif %}">{{ l.clientes }} de {{ l.limite }}</span>
+          <span class="cad-sub">{% if l.demo %}demonstração{% else %}licenciados{% endif %}</span></td>
+        <td class="num">{{ l.equipamentos }}</td>
+        <td class="num">{{ l.online }} de {{ l.agentes }} online
+          {% if l.sem_contato %}<span class="cad-sub plat-ruim">{{ l.sem_contato }} sem contato</span>{% endif %}
+          {% if l.desatualizados %}<span class="cad-sub plat-atencao">{{ l.desatualizados }} desatualizado{{ l.desatualizados|pluralize }}</span>{% endif %}</td>
+        <td class="num">{{ l.pendentes|default:"—" }}</td>
+        <td><span class="plat-pag" data-pag="{{ l.pagamento }}">{{ l.pagamento_texto }}</span>
+          {% if l.conta.mensalidade %}<span class="cad-sub">R$ {{ l.conta.mensalidade }}{% if l.conta.dia_vencimento %} · dia {{ l.conta.dia_vencimento }}{% endif %}</span>{% endif %}</td>
+        <td>{% if not l.conta.principal %}
+          <form method="post" action="{% url 'plat_entrar' l.conta.pk %}">{% csrf_token %}
+            <button class="cad-link" type="submit" title="Ver a plataforma como esta conta vê">Entrar</button></form>{% endif %}</td>
+      </tr>
+    {% empty %}
+      <tr><td class="cad-vazio" colspan="7">Nenhuma conta ainda.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

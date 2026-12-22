@@ -4,7 +4,7 @@
 <div class="cad-cab">
   <div>
     <h1 class="titulo-tela">Configurações</h1>
-    <p class="bloco-resumo">Licença de uso e dados desta instalação.</p>
+    <p class="bloco-resumo">Licença de uso e dados da conta {{ conta.nome }}.</p>
   </div>
 </div>
 
@@ -44,8 +44,8 @@
       {% csrf_token %}
       <input type="hidden" name="acao" value="ativar">
       <legend>Ativar uma licença</legend>
-      <p class="cad-nota">Ao comprar, informe o <b>código da instalação</b> ao lado. A chave que você receber
-        só funciona nesta instalação. Cada licença libera o número de clientes que foi comprado.</p>
+      <p class="cad-nota">Ao comprar, informe o <b>código da conta</b> ao lado. A chave que você receber
+        só funciona nesta conta. Cada licença libera o número de clientes que foi comprado.</p>
       <div class="campo campo-textarea">
         <label for="chave">Chave de licença</label>
         <textarea id="chave" name="chave" rows="4" required spellcheck="false" autocomplete="off"
@@ -61,7 +61,7 @@
       {% if licencas %}
       <div class="cad-tabela-rolagem">
       <table class="cad-tabela">
-        <thead><tr><th>Código</th><th>Titular</th><th>Clientes</th><th>Validade</th><th>Ativada em</th><th>Situação</th>{% if user.is_superuser %}<th></th>{% endif %}</tr></thead>
+        <thead><tr><th>Código</th><th>Titular</th><th>Clientes</th><th>Validade</th><th>Ativada em</th><th>Situação</th>{% if pode_remover %}<th></th>{% endif %}</tr></thead>
         <tbody>
         {% for l in licencas %}
           <tr>
@@ -71,8 +71,8 @@
             <td>{{ l.validade|date:"d/m/Y"|default:"Sem validade" }}</td>
             <td>{{ l.ativada_em|date:"d/m/Y H:i" }}{% if l.ativada_por %}<span class="cad-sub">por {{ l.ativada_por }}</span>{% endif %}</td>
             <td><span class="st st-{% if l.vigente %}online{% else %}offline{% endif %}"></span>{% if l.vigente %}Vigente{% else %}Vencida{% endif %}</td>
-            {% if user.is_superuser %}<td>
-              <form method="post" data-confirmar="Remover a licença {{ l.codigo }} desta instalação? Os clientes que ela libera deixam de contar.">
+            {% if pode_remover %}<td>
+              <form method="post" data-confirmar="Remover a licença {{ l.codigo }} desta conta? Os clientes que ela libera deixam de contar.">
                 {% csrf_token %}<input type="hidden" name="acao" value="remover"><input type="hidden" name="licenca" value="{{ l.pk }}">
                 <button class="cad-link cad-link-perigo" type="submit">Remover</button>
               </form></td>{% endif %}
@@ -82,36 +82,18 @@
       </table>
       </div>
       {% else %}
-      <p class="cad-nada">Nenhuma licença ativada. A plataforma está na versão de demonstração.</p>
+      <p class="cad-nada">Nenhuma licença ativada. A conta está na versão de demonstração.</p>
       {% endif %}
     </section>
   </div>
 
   <aside class="cad-lateral">
     <section class="painel">
-      <div class="painel-cab"><h2>Código da instalação</h2>
+      <div class="painel-cab"><h2>Código da conta</h2>
         <button class="painel-nota cad-link" type="button" data-copiar="codigo-instalacao">Copiar</button></div>
-      <p class="lic-codigo mono" id="codigo-instalacao">{{ config.instalacao }}</p>
-      <p class="cad-nota">Envie este código ao comprar licenças. Ele identifica esta plataforma.</p>
+      <p class="lic-codigo mono" id="codigo-instalacao">{{ conta.codigo }}</p>
+      <p class="cad-nota">Envie este código ao comprar licenças. Ele identifica a sua conta.</p>
     </section>
-
-    {% if user.is_superuser %}
-    <form class="painel cad-form" method="post" enctype="multipart/form-data">
-      {% csrf_token %}
-      <input type="hidden" name="acao" value="instalador">
-      <div class="painel-cab"><h2>Instalador do agente</h2></div>
-      {% if instalador %}
-      <p class="cad-nota">Instalador .exe ativo: {{ instalador.tamanho_mb }} MB, enviado em {{ instalador.enviado_em }}.
-        O link “Instalador” de cada agente baixa um arquivo só, já com a configuração do cliente.</p>
-      {% else %}
-      <p class="cad-nota">Nenhum .exe enviado: o link “Instalador” baixa o pacote .zip. Gere o
-        <code>E-Monitor-Agente-Instalador.exe</code> com <code>agente\windows\gerar_instalador.bat</code> e envie aqui.</p>
-      {% endif %}
-      <div class="campo"><label for="exe">Novo instalador (.exe)</label>
-        <input id="exe" name="exe" type="file" accept=".exe" required></div>
-      <div class="cad-acoes"><button class="cad-botao" type="submit">Enviar</button></div>
-    </form>
-    {% endif %}
 
     <form class="painel cad-form" method="post">
       {% csrf_token %}
@@ -119,7 +101,7 @@
       <div class="painel-cab"><h2>Empresa</h2></div>
       <div class="campo">
         <label for="empresa">Nome da empresa que opera o monitoramento</label>
-        <input id="empresa" name="empresa" maxlength="150" value="{{ config.empresa }}">
+        <input id="empresa" name="empresa" maxlength="150" required value="{{ conta.nome }}">
       </div>
       <div class="cad-acoes"><button class="cad-botao" type="submit">Salvar</button></div>
     </form>

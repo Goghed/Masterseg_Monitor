@@ -1,0 +1,68 @@
+{% extends "monitor/plataforma/base.html" %}
+{% block titulo %}Agente e atualizações{% endblock %}
+{% block cad %}
+<div class="cad-cab">
+  <div>
+    <h1 class="titulo-tela">Agente e atualizações</h1>
+    <p class="bloco-resumo">A versão publicada aqui é a que todos os clientes, de todas as contas, devem rodar.</p>
+  </div>
+</div>
+
+<div class="cad-grade com-lateral">
+  <div class="cad-form">
+    <section class="cad-secao">
+      <legend>Agentes ({{ agentes|length }}){% if desatualizados %} · {{ desatualizados }} desatualizado{{ desatualizados|pluralize }}{% endif %}</legend>
+      {% if manuais %}<p class="cad-aviso">{{ manuais }} agente{{ manuais|pluralize }} com versão anterior à 1.0.16 não se atualiza{{ manuais|pluralize:"m" }} sozinho{{ manuais|pluralize }}:
+        baixe o instalador do agente (Cadastros &gt; Agentes) e rode uma vez no computador do cliente. Depois disso ele passa a se atualizar sozinho.</p>{% endif %}
+      {% if agentes %}
+      <form method="post">{% csrf_token %}
+      <input type="hidden" name="acao" value="atualizar">
+      <div class="cad-tabela-rolagem"><table class="cad-tabela">
+        <thead><tr><th></th><th>Conta</th><th>Cliente / agente</th><th>Versão</th><th>Situação</th><th>Comando</th></tr></thead>
+        <tbody>{% for x in agentes %}<tr>
+          <td>{% if x.desatualizado and x.sozinho %}<input type="checkbox" name="agente" value="{{ x.a.pk }}" aria-label="Atualizar {{ x.a.cliente.nome }}" checked>{% endif %}</td>
+          <td>{{ x.a.cliente.conta.nome }}</td>
+          <td><b>{{ x.a.cliente.nome }}</b><span class="cad-sub">{{ x.a.nome }}{% if x.a.hostname %} · {{ x.a.hostname }}{% endif %}</span></td>
+          <td class="num">{{ x.a.versao|default:"—" }}
+            {% if x.desatualizado %}<span class="cad-sub {% if x.sozinho %}plat-atencao{% else %}plat-ruim{% endif %}">{% if x.sozinho %}desatualizado{% else %}atualizar à mão{% endif %}</span>{% endif %}</td>
+          <td><span class="st st-{% if x.online %}online{% elif x.nunca %}desconhecido{% else %}offline{% endif %}"></span>{% if x.online %}Comunicando{% elif x.nunca %}Nunca conectou{% else %}Sem contato{% endif %}</td>
+          <td>{% if x.a.comando %}{{ x.a.get_comando_display }} (pendente){% elif x.a.comando_entregue %}<span class="cad-sub">{{ x.a.get_comando_entregue_display }} entregue {{ x.a.comando_entregue_em|date:"d/m H:i" }}</span>{% endif %}</td>
+        </tr>{% endfor %}</tbody>
+      </table></div>
+      {% if desatualizados %}<div class="cad-acoes" style="margin-top:12px"><button class="cad-botao" type="submit">Atualizar os marcados agora</button></div>{% endif %}
+      </form>
+      {% else %}<p class="cad-nada">Nenhum agente cadastrado.</p>{% endif %}
+    </section>
+  </div>
+
+  <aside class="cad-lateral">
+    <section class="painel">
+      <div class="painel-cab"><h2>Versão publicada</h2></div>
+      {% if config.agente_versao %}
+      <p class="lic-codigo">{{ config.agente_versao }}</p>
+      <p class="cad-nota">Enviada em {{ enviado_em }}{% if instalador %}, {{ instalador.tamanho_mb }} MB{% endif %}. Assinatura conferida.</p>
+      {% else %}<p class="cad-nota">Nenhuma versão assinada publicada ainda.{% if instalador %} Há um instalador antigo (sem assinatura) servindo os downloads; ele não atualiza os agentes.{% endif %}</p>{% endif %}
+      <ul class="plat-codigos">{% for v, n in versoes %}<li><span>{{ v }}</span><b>{{ n }} agente{{ n|pluralize }}</b></li>{% endfor %}</ul>
+    </section>
+
+    <form class="painel cad-form" method="post" enctype="multipart/form-data">{% csrf_token %}
+      <input type="hidden" name="acao" value="publicar">
+      <div class="painel-cab"><h2>Publicar versão nova</h2></div>
+      <p class="cad-nota">Gere o instalador no seu PC com <code>agente\windows\gerar_instalador.bat</code>. Ele assina o arquivo com a sua
+        chave (que nunca sai do seu PC). A plataforma recusa arquivo sem assinatura.</p>
+      <div class="campo"><label for="exe">E-Monitor-Agente-Instalador.exe</label>
+        <input id="exe" name="exe" type="file" accept=".exe" required></div>
+      <div class="cad-acoes"><button class="cad-botao cad-botao-forte" type="submit">Publicar</button></div>
+    </form>
+
+    <form class="painel cad-form" method="post">{% csrf_token %}
+      <input type="hidden" name="acao" value="automatica">
+      <input type="hidden" name="ligar" value="{% if config.atualizacao_automatica %}0{% else %}1{% endif %}">
+      <div class="painel-cab"><h2>Atualização automática</h2></div>
+      <p class="cad-nota">{% if config.atualizacao_automatica %}<b>Ligada.</b> Os agentes 1.0.16 ou mais novos baixam a versão publicada sozinhos,
+        conferem a assinatura e se trocam em menos de um minuto.{% else %}<b>Desligada.</b> Os agentes só se atualizam quando você pedir aqui ao lado.{% endif %}</p>
+      <div class="cad-acoes"><button class="cad-botao" type="submit">{% if config.atualizacao_automatica %}Desligar{% else %}Ligar{% endif %}</button></div>
+    </form>
+  </aside>
+</div>
+{% endblock %}

@@ -7,6 +7,9 @@
   (depois do marcador MARCADOR): nada para digitar na instalação.
 - Com argumentos do agente (--supervisionado, --uma-vez, --testar...): é o próprio agente.
 - --desinstalar: remove tarefa, regra do firewall e a pasta.
+- --aplicar-atualizacao: usado pelo próprio agente ao se atualizar (ele baixa o .exe
+  novo, confere a assinatura e chama este modo, que troca o arquivo depois que o
+  agente antigo sai e religa a tarefa agendada).
 """
 import configparser
 import ctypes
@@ -26,7 +29,7 @@ REGRA_FIREWALL = "MasterSeg Agente - receptor"
 # Montado em partes para o marcador não aparecer no próprio código compilado.
 MARCADOR = b"\n#MASTERSEG" + b"-CONFIG-1#\n"
 ARGS_AGENTE = {"--supervisionado", "--uma-vez", "--config", "--log", "--testar", "--driver", "-v", "--verbose",
-               "--descobrir", "--help", "-h"}
+               "--descobrir", "--help", "-h", "--versao"}
 
 
 # ------------------------------------------------------------------ utilidades
@@ -241,9 +244,75 @@ def desinstalar():
     sair(0)
 
 
+# ------------------------------------------------------------------ atualizar
+def _esperar_processo(pid, segundos):
+    """Espera o processo sair. True se saiu (ou já não existia)."""
+    SYNCHRONIZE = 0x00100000
+    k = ctypes.windll.kernel32
+    h = k.OpenProcess(SYNCHRONIZE, False, pid)
+    if not h:
+        return True
+    try:
+        return k.WaitForSingleObject(h, int(segundos * 1000)) == 0
+    finally:
+        k.CloseHandle(h)
+
+
+def aplicar_atualizacao():
+    """Roda a partir do masterseg-agente.novo.exe que o agente baixou e conferiu."""
+    def valor(nome):
+        i = sys.argv.index(nome)
+        return sys.argv[i + 1]
+
+    pid, destino = int(valor("--pid")), valor("--destino")
+    pasta = os.path.dirname(destino)
+    anterior = os.path.join(pasta, "masterseg-agente.anterior.exe")
+
+    def registrar(texto):
+        with open(os.path.join(pasta, "atualizacao.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + texto + "\n")
+
+    registrar(f"Trocando {destino} (processo {pid}) por {sys.executable}")
+    # Sem isto a tarefa (que repete a cada minuto) poderia subir o .exe antigo no meio da troca.
+    rodar("schtasks", "/Change", "/TN", TAREFA, "/DISABLE")
+    try:
+        if not _esperar_processo(pid, 60):
+            registrar("O agente antigo não saiu em 60 s; encerrando à força")
+        for tentativa in range(40):
+            try:
+                if os.path.exists(anterior):
+                    try:
+                        os.remove(anterior)
+                    except OSError:
+                        anterior = os.path.join(pasta, f"masterseg-agente.anterior-{int(time.time())}.exe")
+                os.replace(destino, anterior)  # o Windows deixa renomear um .exe em uso
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                if tentativa in (5, 20):
+                    rodar("powershell", "-NoProfile", "-Command",
+                          f"Get-Process | Where-Object {{ $_.Path -eq '{destino}' }} | Stop-Process -Force")
+                time.sleep(1)
+        else:
+            raise RuntimeError("o arquivo do agente antigo continuou travado")
+        shutil.copyfile(sys.executable, destino)
+        registrar("Atualização aplicada")
+    except Exception as exc:  # noqa: BLE001 — nunca deixa a máquina sem agente
+        registrar(f"Falhou: {exc.__class__.__name__}: {exc}")
+        if not os.path.exists(destino) and os.path.exists(anterior):
+            os.replace(anterior, destino)
+            registrar("Versão anterior restaurada")
+    finally:
+        rodar("schtasks", "/Change", "/TN", TAREFA, "/ENABLE")
+        rodar("schtasks", "/Run", "/TN", TAREFA)
+
+
 def main():
     os.system("")  # liga as cores ANSI no console do Windows
     argumentos = set(a.split("=")[0] for a in sys.argv[1:])
+    if "--aplicar-atualizacao" in argumentos:
+        return aplicar_atualizacao()
     if "--desinstalar" in argumentos:
         return desinstalar()
     if argumentos & ARGS_AGENTE:

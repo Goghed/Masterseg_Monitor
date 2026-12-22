@@ -1,0 +1,106 @@
+{% extends base|default:"monitor/cadastros/base.html" %}
+{% block titulo %}Gerar licenças{% endblock %}
+{% block cad %}
+<div class="cad-cab">
+  <div>
+    <h1 class="titulo-tela">Gerar licenças</h1>
+    <p class="bloco-resumo">Só você vê esta página. Cada chave vale para o código de uma conta e libera o número de clientes escolhido. Para contas desta plataforma, o mais fácil é liberar direto na página da conta.</p>
+  </div>
+</div>
+
+{% if problema_chave %}
+<p class="cad-aviso lic-excedido" role="alert">{{ problema_chave }} Envie o arquivo <code>licenca_privada.pem</code>
+  para esse caminho no servidor para poder gerar licenças.</p>
+{% endif %}
+
+<div class="cad-grade com-lateral">
+  <div class="cad-form">
+    {% if gerada %}
+    <section class="cad-secao lic-gerada">
+      <legend>Licença {{ gerada.codigo }}</legend>
+      <p class="cad-nota">{{ gerada.clientes }} cliente{{ gerada.clientes|pluralize }} para o código
+        <b class="mono">{{ gerada.instalacao }}</b>{% if gerada.titular %} ({{ gerada.titular }}){% endif %},
+        {% if gerada.validade %}válida até {{ gerada.validade|date:"d/m/Y" }}{% else %}sem validade{% endif %}.
+        Envie a chave abaixo ao comprador: ele cola em Configurações &gt; Ativar uma licença.</p>
+      <pre class="cad-ini lic-chave" id="chave-gerada">{{ gerada.chave }}</pre>
+      <div class="cad-acoes">
+        <button class="cad-botao cad-botao-forte" type="button" data-copiar="chave-gerada">Copiar chave</button>
+        {% if conta_gerada %}
+        <form method="post" action="{% url 'plat_conta' conta_gerada.pk %}">
+          {% csrf_token %}<input type="hidden" name="acao" value="ativar_chave"><input type="hidden" name="chave" value="{{ gerada.chave }}">
+          <button class="cad-botao" type="submit">Ativar na conta {{ conta_gerada.nome }}</button>
+        </form>
+        {% endif %}
+      </div>
+    </section>
+    {% endif %}
+
+    <form class="cad-secao" method="post">
+      {% csrf_token %}
+      <legend>Nova licença</legend>
+      <div class="cad-campos">
+        <div class="campo">
+          <label for="instalacao">Código da conta do comprador</label>
+          <input id="instalacao" name="instalacao" required class="mono" maxlength="14" autocomplete="off"
+                 list="codigos-contas" placeholder="XXXX-XXXX-XXXX" value="{{ dados.instalacao|default:'' }}">
+          <datalist id="codigos-contas">{% for c in contas %}<option value="{{ c.codigo }}">{{ c.nome }}</option>{% endfor %}</datalist>
+          <span class="campo-ajuda">Aparece em Configurações, na conta do comprador. Clique no campo para escolher uma conta desta plataforma.</span>
+        </div>
+        <div class="campo">
+          <label for="clientes">Clientes liberados</label>
+          <input id="clientes" name="clientes" type="number" min="1" max="100000" required value="{{ dados.clientes|default:'1' }}">
+          <span class="campo-ajuda">Um cliente por licença comprada.</span>
+        </div>
+        <div class="campo">
+          <label for="titular">Titular</label>
+          <input id="titular" name="titular" maxlength="150" value="{{ dados.titular|default:'' }}" placeholder="Empresa que comprou">
+        </div>
+        <div class="campo">
+          <label for="validade">Validade (opcional)</label>
+          <input id="validade" name="validade" type="date" value="{{ dados.validade|default:'' }}">
+          <span class="campo-ajuda">Em branco: a licença não expira.</span>
+        </div>
+      </div>
+      <div class="cad-acoes" style="margin-top:16px">
+        <button class="cad-botao cad-botao-forte" type="submit"{% if problema_chave %} disabled{% endif %}>Gerar licença</button>
+      </div>
+    </form>
+
+    <section class="cad-secao">
+      <legend>Licenças geradas</legend>
+      {% if emitidas %}
+      <div class="cad-tabela-rolagem">
+      <table class="cad-tabela">
+        <thead><tr><th>Código</th><th>Conta</th><th>Titular</th><th>Clientes</th><th>Validade</th><th>Gerada em</th><th></th></tr></thead>
+        <tbody>
+        {% for l in emitidas %}
+          <tr>
+            <td class="mono">{{ l.codigo }}</td>
+            <td class="mono">{{ l.instalacao }}</td>
+            <td>{{ l.titular|default:"—" }}</td>
+            <td class="num">{{ l.clientes }}</td>
+            <td>{{ l.validade|date:"d/m/Y"|default:"Sem validade" }}</td>
+            <td>{{ l.emitida_em|date:"d/m/Y H:i" }}<span class="cad-sub">por {{ l.emitida_por }}</span></td>
+            <td><span class="sr" id="chave-{{ l.pk }}">{{ l.chave }}</span>
+              <button class="cad-link" type="button" data-copiar="chave-{{ l.pk }}">Copiar chave</button></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <p class="cad-nada">Nenhuma licença gerada ainda.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <aside class="cad-lateral">
+    <section class="painel">
+      <div class="painel-cab"><h2>Códigos das contas</h2></div>
+      <ul class="plat-codigos">
+        {% for c in contas %}<li><span>{{ c.nome }}</span><b class="mono">{{ c.codigo }}</b></li>{% endfor %}
+      </ul>
+    </section>
+  </aside>
+</div>
+{% endblock %}

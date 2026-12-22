@@ -57,6 +57,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "monitor.contas.ContaMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -149,6 +150,14 @@ MONITOR = {
     # Código do agente usado para montar o instalador baixado em Cadastros > Agentes.
     # Coloque o masterseg-agente.exe em <pasta>/windows/ para o pacote dispensar o Python.
     "PASTA_AGENTE": Path(env("MONITOR_PASTA_AGENTE", str(BASE_DIR.parent / "agente"))),
+    # Dono(s) da plataforma (logins separados por vírgula): veem o painel de todas as
+    # contas, entram em qualquer uma, geram licenças e publicam o agente novo.
+    # MONITOR_LICENCA_EMISSORES é o nome antigo e continua valendo.
+    "DONOS": [u.strip() for u in (env("MONITOR_DONOS", "") or env("MONITOR_LICENCA_EMISSORES", "")).split(",")
+              if u.strip()],
+    # Gerador de licenças: só funciona onde a chave privada existe (fora do repositório).
+    "LICENCA_CHAVE_PRIVADA": Path(env("MONITOR_LICENCA_CHAVE_PRIVADA",
+                                      str(Path.home() / ".masterseg" / "licenca_privada.pem"))),
 }
 
 TRIAGEM = {

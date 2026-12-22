@@ -30,15 +30,29 @@ class ClienteForm(forms.ModelForm):
     class Meta:
         model = Cliente
         fields = ["chave", "nome", "cidade", "endereco", "contato_nome", "contato_telefone",
-                  "gold", "portaria_remota", "ativo", "observacoes"]
-        widgets = {"observacoes": forms.Textarea(attrs={"rows": 4})}
+                  "gold", "portaria_remota", "instalacao_prevista", "ativo", "observacoes"]
+        widgets = {"observacoes": forms.Textarea(attrs={"rows": 4}),
+                   "instalacao_prevista": forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d")}
+
+    def __init__(self, *args, conta=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.conta = conta or (self.instance.conta if self.instance.pk else None)
+        if self.conta and not self.instance.pk:
+            self.instance.conta = self.conta
+
+    def clean_chave(self):
+        chave = self.cleaned_data["chave"].strip()
+        if self.conta and Cliente.objects.filter(conta=self.conta, chave__iexact=chave).exclude(
+                pk=self.instance.pk).exists():
+            raise forms.ValidationError("Já existe um cliente com esta chave.")
+        return chave
 
     def clean(self):
         dados = super().clean()
         # Cliente novo, ou inativo sendo reativado, ocupa uma licença.
-        if dados.get("ativo") and not (self.instance.pk and self.instance.ativo):
+        if dados.get("ativo") and not (self.instance.pk and self.instance.ativo) and self.conta:
             from .licenca import bloqueio_clientes
-            if msg := bloqueio_clientes():
+            if msg := bloqueio_clientes(self.conta):
                 raise forms.ValidationError(msg)
         return dados
 
@@ -48,9 +62,10 @@ class AgenteForm(forms.ModelForm):
         model = Agente
         fields = ["cliente", "nome", "intervalo_segundos", "falhas_para_offline", "ativo"]
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, conta=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["cliente"].queryset = Cliente.objects.order_by("chave")
+        clientes = Cliente.objects.order_by("chave")
+        self.fields["cliente"].queryset = clientes.filter(conta=conta) if conta else clientes
 
 
 # Categorias em que costuma haver vários iguais (mesmo usuário e senha, só o IP muda).
@@ -86,24 +101,28 @@ class EquipamentoForm(forms.ModelForm):
                   "usuario", "depende_de", "canais_em_uso"]
         widgets = {"agente": SelectPorCliente, "depende_de": SelectPorCliente}
 
-    def __init__(self, *args, cliente=None, copiar_de=None, **kwargs):
+    def __init__(self, *args, cliente=None, copiar_de=None, conta=None, **kwargs):
         """Com `cliente`, o equipamento fica preso a ele: o campo some e as listas de
         agente e "depende de" mostram só o que é dele."""
         super().__init__(*args, **kwargs)
         self.lote = []
         self.copiar_de = copiar_de
+        self.conta = conta
         if self.instance.categoria == Equipamento.Categoria.PERIMETRO and "canais_em_uso" in self.fields:
             self.fields["canais_em_uso"].label = "Zonas da cerca"
             self.fields["canais_em_uso"].help_text = "Quantas zonas mostrar no card (vazio = 4)."
         if copiar_de and "senha" in self.fields:
             self.fields["senha"].help_text = "Em branco: usa a mesma senha do equipamento copiado."
         if "cliente" in self.fields:
-            self.fields["cliente"].queryset = Cliente.objects.order_by("chave")
+            clientes = Cliente.objects.order_by("chave")
+            self.fields["cliente"].queryset = clientes.filter(conta=conta) if conta else clientes
             if cliente:
                 self.fields["cliente"].initial = cliente.pk
                 self.fields["cliente"].widget = forms.HiddenInput()
         if "agente" in self.fields:
             agentes = Agente.objects.select_related("cliente").order_by("cliente__chave", "nome")
+            if conta:
+                agentes = agentes.filter(cliente__conta=conta)
             if cliente:
                 agentes = agentes.filter(cliente=cliente)
             self.fields["agente"].queryset = agentes
@@ -114,6 +133,8 @@ class EquipamentoForm(forms.ModelForm):
                                               | Q(pk=self.instance.depende_de_id))
             if self.instance.pk:
                 pais = pais.exclude(pk=self.instance.pk)
+            if conta:
+                pais = pais.filter(cliente__conta=conta)
             if cliente:
                 pais = pais.filter(cliente=cliente)
             pais = pais.order_by("nome")
@@ -126,9 +147,10 @@ class EquipamentoForm(forms.ModelForm):
         # Licença: na demonstração, só 3 equipamentos (novos, ou inativos sendo reativados).
         novos = (len(self.lote) or 1) if not self.instance.pk else int(
             not self.instance.ativo or not self.instance.cliente.ativo)
-        if dados.get("ativo") and novos and not self.errors:
+        conta = self.conta or (dados.get("cliente").conta if dados.get("cliente") else None)
+        if dados.get("ativo") and novos and not self.errors and conta:
             from .licenca import bloqueio_equipamentos
-            if msg := bloqueio_equipamentos(novos):
+            if msg := bloqueio_equipamentos(conta, novos):
                 raise forms.ValidationError(msg)
         return dados
 

@@ -32,11 +32,21 @@
       <a class="topo-link" href="{% url 'agentes' %}">Agentes</a>
       {% if user.is_staff %}<a class="topo-link" href="{% url 'cadastros' %}">Cadastros</a>
       <a class="topo-link" href="{% url 'cad_configuracoes' %}">Configurações</a>{% endif %}
+      {% if e_dono %}<a class="topo-link topo-plataforma" href="{% url 'plataforma' %}">Plataforma</a>{% endif %}
       <form method="post" action="{% url 'logout' %}">{% csrf_token %}
         <button class="topo-link" type="submit">Sair</button>
       </form>
     </div>
   </header>
+
+  {% if vendo_outra_conta %}
+  <div class="faixa-conta" role="status">
+    <span>Você está dentro da conta <b>{{ conta_atual.nome }}</b>: vê e edita o que ela vê.</span>
+    <form method="post" action="{% url 'plat_voltar' %}">{% csrf_token %}<button type="submit">Voltar para a minha conta</button></form>
+  </div>
+  {% elif aviso_conta %}
+  <div class="faixa-conta faixa-{{ aviso_conta.nivel }}" role="status"><span>{{ aviso_conta.texto }}</span></div>
+  {% endif %}
 
   <main id="conteudo" class="conteudo">
     {% block conteudo %}{% endblock %}

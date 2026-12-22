@@ -44,6 +44,9 @@ TRIAGEM_MODO=painel
 # senão as senhas dos equipamentos importados não abrem:
 MONITOR_CHAVE_CRIPTO=
 
+# Seu login na plataforma (dono): vê o painel de todas as contas e gera licenças
+MONITOR_DONOS=
+
 # IA (opcional): chave da Anthropic
 ANTHROPIC_API_KEY=
 TRIAGEM_ACIONAMENTO_AUTOMATICO=0

@@ -7,12 +7,13 @@ import json
 import logging
 from functools import wraps
 
-from django.http import JsonResponse
+from django.http import FileResponse, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from .models import Agente, Equipamento, FotoCamera
+from . import atualizacao
+from .models import Agente, Configuracao, Equipamento, FotoCamera
 from .servicos import processar_relatorio, registrar_evento_dispositivo
 
 log = logging.getLogger("monitor")
@@ -88,7 +89,8 @@ def relatorio(request):
     except ValueError as exc:
         return JsonResponse({"erro": f"JSON inválido: {exc}"}, status=400)
     n = processar_relatorio(request.agente, dados, _ip_origem(request))
-    return JsonResponse({"ok": True, "processados": n, "comando": _entregar_comando(request.agente)})
+    return JsonResponse({"ok": True, "processados": n, "comando": _entregar_comando(request.agente),
+                         "atualizacao": atualizacao.oferta(str(dados.get("versao") or ""))})
 
 
 def _entregar_comando(agente):
@@ -125,7 +127,7 @@ def eventos(request):
     return JsonResponse({"ok": True, "registrados": n})
 
 
-FOTO_MAX = 600 * 1024
+FOTO_MAX = 1024 * 1024
 
 
 @csrf_exempt
@@ -137,9 +139,39 @@ def foto(request, pk):
     if not eq:
         return JsonResponse({"erro": "Equipamento não encontrado"}, status=404)
     if len(request.body) > FOTO_MAX:
-        return JsonResponse({"erro": "Foto maior que 600 KB"}, status=413)
+        return JsonResponse({"erro": "Foto maior que 1 MB"}, status=413)
     if request.body[:2] != b"\xff\xd8":
         return JsonResponse({"erro": "A foto precisa ser JPEG"}, status=400)
     FotoCamera.objects.update_or_create(equipamento=eq, defaults={
         "imagem": request.body, "capturada_em": timezone.now()})
     return JsonResponse({"ok": True})
+
+
+# ---------------------------------------------------------------- atualização do agente
+@csrf_exempt
+@require_GET
+@autenticar_agente
+def versao_disponivel(request):
+    """Versão publicada pelo dono, com a assinatura que o agente confere antes de trocar."""
+    from .cadastros import caminho_instalador_exe
+    config = Configuracao.atual()
+    exe = caminho_instalador_exe()
+    if not config.agente_versao or not config.agente_assinatura or not exe.exists():
+        return JsonResponse({"erro": "Nenhuma versão publicada"}, status=404)
+    return JsonResponse({"versao": config.agente_versao, "sha256": config.agente_sha256,
+                         "assinatura": config.agente_assinatura, "tamanho": exe.stat().st_size,
+                         "url": "/api/agente/atualizacao/baixar/"})
+
+
+@csrf_exempt
+@require_GET
+@autenticar_agente
+def baixar_atualizacao(request):
+    from .cadastros import caminho_instalador_exe
+    exe = caminho_instalador_exe()
+    if not exe.exists():
+        return JsonResponse({"erro": "Nenhuma versão publicada"}, status=404)
+    log.info("Agente %s (%s) baixando a atualização", request.agente, request.agente.versao)
+    resp = FileResponse(open(exe, "rb"), content_type="application/octet-stream")
+    resp["Cache-Control"] = "no-store"
+    return resp

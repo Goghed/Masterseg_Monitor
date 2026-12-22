@@ -11,8 +11,9 @@ from django.views.decorators.http import require_POST
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 
-from .models import (GRAVIDADE_STATUS, Agente, Cliente, Equipamento, Evento, FotoCamera, Metrica, MetricaLink,
-                     Status)
+from .contas import conta as conta_de
+from .models import (GRAVIDADE_STATUS, Agente, Cliente, Configuracao, Equipamento, Evento, FotoCamera, Metrica,
+                     MetricaLink, Status)
 from .servicos import verificar_agentes
 from .triagem import processar_pendentes_ia
 
@@ -46,7 +47,7 @@ def agentes(request):
 
 @login_required
 def cliente(request, chave):
-    obj = get_object_or_404(Cliente, chave__iexact=chave)
+    obj = get_object_or_404(Cliente, chave__iexact=chave, conta=conta_de(request))
     return render(request, "monitor/cliente.html", {"cliente": obj})
 
 
@@ -107,7 +108,11 @@ def _iso(dt):
     return dt.isoformat() if dt else None
 
 
-def _agente_json(a):
+# Primeira versão que se atualiza sozinha (comando "atualizar" e atualização automática).
+VERSAO_AUTOATUALIZA = (1, 0, 16)
+
+
+def _agente_json(a, versao_disponivel=""):
     return {
         "id": a.pk, "nome": a.nome, "online": a.online, "hostname": a.hostname, "versao": a.versao,
         "ip_local": a.ip_local, "ip_publico": a.ip_publico, "sistema": a.sistema,
@@ -120,6 +125,9 @@ def _agente_json(a):
         "comando_entregue_label": a.get_comando_entregue_display() if a.comando_entregue else "",
         "comando_entregue_em": _iso(a.comando_entregue_em),
         "cliente": {"nome": a.cliente.nome, "chave": a.cliente.chave},
+        "versao_disponivel": versao_disponivel,
+        "desatualizado": bool(versao_disponivel and a.versao and _versao(a.versao) < _versao(versao_disponivel)),
+        "atualiza_sozinho": _versao(a.versao) >= VERSAO_AUTOATUALIZA,
     }
 
 
@@ -163,7 +171,7 @@ def api_busca(request):
     q = request.GET.get("q", "").strip()
     if len(q) < 1:
         return JsonResponse({"resultados": []})
-    qs = (Cliente.objects.filter(ativo=True)
+    qs = (Cliente.objects.filter(ativo=True, conta=conta_de(request))
           .filter(Q(nome__icontains=q) | Q(chave__icontains=q) | Q(cidade__icontains=q))
           .annotate(offline=Count("equipamentos", filter=Q(equipamentos__status=Status.OFFLINE)),
                     total=Count("equipamentos"))
@@ -183,15 +191,17 @@ def api_dashboard(request):
     inicio_30d = (timezone.localtime(agora) - timedelta(days=29)).replace(
         hour=0, minute=0, second=0, microsecond=0)
 
+    conta = conta_de(request)
     # Mosaico: pior status de cada cliente.
-    equip = _equipamentos_por_cliente()
+    equip = _equipamentos_por_cliente(cliente__conta=conta)
     links_fora = defaultdict(list)
-    for cid, det in Equipamento.objects.filter(ativo=True, categoria="gateway").values_list("cliente_id", "detalhes"):
+    for cid, det in Equipamento.objects.filter(ativo=True, categoria="gateway", cliente__conta=conta
+                                               ).values_list("cliente_id", "detalhes"):
         for l in (det or {}).get("links") or []:
             if l.get("status") in ("offline", "sem_internet"):
                 links_fora[cid].append(l.get("nome") or l.get("interface"))
-    clientes = list(Cliente.objects.filter(ativo=True).prefetch_related("agentes"))
-    problemas = Evento.objects.filter(tipo__in=TIPOS_PROBLEMA)
+    clientes = list(Cliente.objects.filter(ativo=True, conta=conta).prefetch_related("agentes"))
+    problemas = Evento.objects.filter(tipo__in=TIPOS_PROBLEMA, cliente__conta=conta)
     abertos = problemas.filter(resolvido_em__isnull=True)
     tecnico = defaultdict(list)
     for ev in sorted(abertos.filter(decisao=Evento.Decisao.CHAMAR_TECNICO), key=_urgencia):
@@ -233,7 +243,7 @@ def api_dashboard(request):
     top_clientes = (problemas.filter(criado_em__gte=inicio_30d)
                     .values("cliente__nome", "cliente__chave")
                     .annotate(n=Count("id")).order_by("-n")[:6])
-    ultimos = Evento.objects.select_related("cliente", "equipamento")[:20]
+    ultimos = Evento.objects.filter(cliente__conta=conta).select_related("cliente", "equipamento")[:20]
 
     return JsonResponse({
         "agora": agora.isoformat(),
@@ -269,7 +279,7 @@ def api_cliente(request, chave):
     if settings.TRIAGEM["MODO"] != "thread":
         processar_pendentes_ia(limite=1)
     try:
-        cli = Cliente.objects.prefetch_related("agentes").get(chave__iexact=chave)
+        cli = Cliente.objects.prefetch_related("agentes").get(chave__iexact=chave, conta=conta_de(request))
     except Cliente.DoesNotExist:
         raise Http404
     agora = timezone.now()
@@ -384,7 +394,8 @@ def api_cliente(request, chave):
             "online": sum(1 for i in itens if i["status"] == Status.ONLINE),
         })
 
-    agentes = [_agente_json(a) for a in cli.agentes.all() if a.ativo]
+    disponivel = Configuracao.atual().agente_versao
+    agentes = [_agente_json(a, disponivel) for a in cli.agentes.all() if a.ativo]
 
     eventos = _eventos_unicos(Evento.objects.filter(cliente=cli).select_related("cliente", "equipamento")[:400])
     contagem = Counter(e.status for e in eqs)
@@ -405,11 +416,13 @@ def api_cliente(request, chave):
 @login_required
 def api_agentes(request):
     verificar_agentes()
-    lista = Agente.objects.filter(ativo=True, cliente__ativo=True).select_related("cliente")
-    equip = _equipamentos_por_cliente()
+    conta = conta_de(request)
+    lista = Agente.objects.filter(ativo=True, cliente__ativo=True, cliente__conta=conta).select_related("cliente")
+    equip = _equipamentos_por_cliente(cliente__conta=conta)
+    disponivel = Configuracao.atual().agente_versao
     saida = []
     for a in lista:
-        item = _agente_json(a)
+        item = _agente_json(a, disponivel)
         item["equipamentos"] = _equip_json(equip[a.cliente_id])
         saida.append(item)
     # Sem contato primeiro: é o que precisa de atenção.
@@ -420,7 +433,7 @@ def api_agentes(request):
 @require_POST
 @user_passes_test(lambda u: u.is_active and u.is_staff)
 def api_agente_comando(request, pk):
-    agente = get_object_or_404(Agente, pk=pk, ativo=True)
+    agente = get_object_or_404(Agente, pk=pk, ativo=True, cliente__conta=conta_de(request))
     comando = request.POST.get("comando", "")
     if comando == "cancelar":
         Agente.objects.filter(pk=pk).update(comando="")
@@ -430,6 +443,11 @@ def api_agente_comando(request, pk):
     if _versao(agente.versao) < VERSAO_CONTROLE:
         return JsonResponse({"erro": f"O agente está na versão {agente.versao or '?'} e não recebe comandos. "
                                      "Atualize para a 1.0.3 ou mais nova."}, status=409)
+    if comando in (Agente.Comando.ATUALIZAR, Agente.Comando.FOTOS) and _versao(agente.versao) < VERSAO_AUTOATUALIZA:
+        return JsonResponse({"erro": f"O agente está na versão {agente.versao or '?'}: este comando precisa da "
+                                     "1.0.16 ou mais nova. Instale o agente novo uma vez com o instalador."}, status=409)
+    if comando == Agente.Comando.ATUALIZAR and not Configuracao.atual().agente_versao:
+        return JsonResponse({"erro": "Nenhuma versão do agente foi publicada na plataforma ainda."}, status=409)
     Agente.objects.filter(pk=pk).update(comando=comando, comando_pedido_em=timezone.now(),
                                         comando_pedido_por=request.user.get_username())
     return JsonResponse({"ok": True})
@@ -437,7 +455,7 @@ def api_agente_comando(request, pk):
 
 @login_required
 def foto_camera(request, pk):
-    foto = get_object_or_404(FotoCamera, pk=pk)
+    foto = get_object_or_404(FotoCamera, pk=pk, equipamento__cliente__conta=conta_de(request))
     resp = HttpResponse(bytes(foto.imagem), content_type="image/jpeg")
     resp["Cache-Control"] = "private, max-age=86400"  # a URL muda (?t=) quando chega foto nova
     return resp

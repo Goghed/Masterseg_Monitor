@@ -715,7 +715,7 @@
         target="_blank" rel="noopener" title="Foto de ${esc(fmtData(e.foto_em))} ${esc(fmtHora(e.foto_em))}. Clique para ampliar">
         <img src="/api/equipamento/${e.id}/foto.jpg?t=${encodeURIComponent(e.foto_em)}" alt="Local da câmera ${esc(e.nome)}" loading="lazy"></a>`
       : `<p class="cam-foto cam-sem-foto" title="${esc(det.foto_erro || "")}">${esc(det.foto_erro
-        ? `Sem foto: ${det.foto_erro}` : "Foto da câmera ainda não recebida (agente 1.0.15 ou mais novo envia a cada hora)")}</p>`;
+        ? `Sem foto: ${det.foto_erro}` : "Foto ainda não recebida. O agente 1.0.16 tira a foto na primeira hora; em Agentes dá para pedir agora")}</p>`;
     return `<article class="cam" data-st="${e.status}"${e.incidente && e.incidente.chamar_tecnico ? ' data-tecnico="true"' : ""}>
       ${foto}
       <p class="cam-nome"><i class="st st-${e.status}"></i>${esc(e.nome)}</p>
@@ -773,7 +773,13 @@
             title="Para de acessar os equipamentos (ex.: câmera bloqueando por senha errada)">Pausar testes</button>`}
       <button type="button" class="ag-botao ag-botao-forte" data-cmd="reiniciar" data-id="${a.id}"${ocupado}
         title="Reinicia o programa do agente na máquina do cliente">Reiniciar agente</button>
-    </div>`;
+      ${a.atualiza_sozinho ? `<button type="button" class="ag-botao" data-cmd="fotos" data-id="${a.id}"${ocupado}
+        title="Tira a foto de todas as câmeras agora, em vez de esperar a próxima hora">Tirar fotos das câmeras</button>` : ""}
+      ${a.desatualizado && a.atualiza_sozinho ? `<button type="button" class="ag-botao ag-botao-forte" data-cmd="atualizar" data-id="${a.id}"${ocupado}
+        title="Baixa a versão ${esc(a.versao_disponivel)}, confere a assinatura e se troca sozinho">Atualizar para ${esc(a.versao_disponivel)}</button>` : ""}
+    </div>
+    ${a.desatualizado && !a.atualiza_sozinho ? `<p class="ag-aviso">Versão ${esc(a.versao)} desatualizada (a atual é ${esc(a.versao_disponivel)}) e
+      ela ainda não se atualiza sozinha: baixe o instalador em Cadastros &gt; Agentes e rode uma vez neste computador.</p>` : ""}`;
   }
 
   function linhaEquipamentos(a) {
@@ -792,7 +798,7 @@
     const eq = a.equipamentos;
     const pares = [
       ["Máquina", a.hostname], ["IP local", a.ip_local], ["IP público", a.ip_publico],
-      ["Sistema", a.sistema], ["Versão", a.versao],
+      ["Sistema", a.sistema], ["Versão", a.versao ? `${a.versao}${a.desatualizado ? ` (atual: ${a.versao_disponivel})` : ""}` : null],
       ["Rodando há", a.iniciado_em && a.online ? duracao(a.iniciado_em) : null],
       ["Equipamentos online", `${eq.online} de ${eq.total}`], ["Checagem a cada", `${a.intervalo_segundos} s`],
     ];
@@ -830,6 +836,7 @@
       if (!b) return;
       const cmd = b.dataset.cmd;
       if (cmd === "reiniciar" && !confirm("Reiniciar o agente? Ele fica alguns segundos sem testar os equipamentos.")) return;
+      if (cmd === "atualizar" && !confirm("Atualizar o agente? Ele baixa a versão nova, confere a assinatura e reinicia em menos de um minuto.")) return;
       b.disabled = true;
       try {
         await enviarComando(b.dataset.id, cmd);
