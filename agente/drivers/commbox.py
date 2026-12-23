@@ -1,7 +1,12 @@
 """Commbox MIO (MIO-100, MIO-400, MIO-800): módulos de automação IP com
 entradas digitais e saídas a relé.
 
-Leitura principal: HTTP `GET /getchannel?port=all`, o mesmo endereço que o driver
+Cadastro com porta 4091 (ou outra que não seja 80/443): protocolo TCP binário do
+programa da Commbox, o mesmo que o Sigma usa (decodificado de uma captura de rede).
+O comando 3 devolve 2 palavras de 32 bits: entradas e saídas, um bit por porta.
+O módulo é endereçado pelos 4 últimos bytes do MAC, tirados da tabela ARP.
+
+Cadastro na porta 80: HTTP `GET /getchannel?port=all`, o mesmo endereço que o driver
 de I/O do Digifort usa para os MIO (entradas "ED<n>", saídas "SD<n>"; o Digifort
 aciona saídas com /setchannel?channel=SD<n>&value=..., que este driver NÃO usa:
 o monitoramento só lê).
@@ -24,6 +29,9 @@ import datetime
 import hashlib
 import os
 import re
+import socket
+import struct
+import subprocess
 import time
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
@@ -33,7 +41,12 @@ from requests.auth import HTTPBasicAuth
 
 from .base import Driver, ErroDriver, SenhaRecusada
 
-CAMINHO_CANAIS = "/getchannel?port=all"  # mesmo endereço que o driver de I/O do Digifort consulta
+PORTA_TCP = 4091           # protocolo binário do programa da Commbox / Sigma
+MAGICO = 0xAA55AA55
+ORIGEM_HOST = 1            # o Sigma se identifica como 1
+CMD_LER_PORTAS = 3         # resposta vem com 0x80000000 | 3
+PORTAS_POR_TIPO = 8        # MIO-800: 8 entradas e 8 saídas
+CAMINHO_CANAIS ="/getchannel?port=all"  # mesmo endereço que o driver de I/O do Digifort consulta
 NS_EVENTOS ="http://www.onvif.org/ver10/events/wsdl"
 ACAO_PULL = "http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/PullMessagesRequest"
 ACAO_RENOVAR = "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest"
@@ -69,10 +82,99 @@ class CommboxMIO(Driver):
         titulo = re.search(r"<title[^>]*>\s*(.*?)\s*</title>", r.text, re.I | re.S)
         return {"web": "respondendo", "titulo_web": titulo.group(1)[:80] if titulo else ""}
 
+    def _usa_tcp(self):
+        return (self.eq.get("porta_http") or 80) not in (80, 443)
+
     def coletar(self):
+        if self._usa_tcp():  # porta 4091 não tem página web
+            return {"detalhes": {"protocolo": f"Commbox TCP {self.eq.get('porta_http')}"}}
         det = self._pagina()
         modelo = re.search(r"MIO[\s-]?\d{3}", det["titulo_web"], re.I)
         return {"modelo": modelo.group(0).upper().replace(" ", "-") if modelo else "", "detalhes": det}
+
+    # ------------------------------------------------------------ TCP binário (porta 4091)
+    @staticmethod
+    def montar_quadro(origem, destino, comando, dados=b""):
+        """Quadro do protocolo Commbox: palavras de 32 bits big-endian.
+        [AA55AA55][versão 1][tamanho dos dados][origem][destino][0][soma][comando][dados...]
+        A soma (posição 24) é a soma de todos os outros bytes do quadro."""
+        quadro = bytearray(struct.pack(">8I", MAGICO, 1, len(dados), origem, destino, 0, 0, comando) + dados)
+        struct.pack_into(">I", quadro, 24, sum(quadro) & 0xFFFFFFFF)
+        return bytes(quadro)
+
+    @staticmethod
+    def ler_quadro(bruto):
+        """Confere e abre um quadro: devolve (origem, destino, comando, dados)."""
+        if len(bruto) < 32 or struct.unpack_from(">I", bruto)[0] != MAGICO:
+            raise ErroDriver("resposta fora do protocolo Commbox")
+        _, _, tamanho, origem, destino, _, soma, comando = struct.unpack_from(">8I", bruto)
+        if len(bruto) < 32 + tamanho:
+            raise ErroDriver("resposta Commbox incompleta")
+        bruto = bruto[:32 + tamanho]
+        if (sum(bruto) - sum(bruto[24:28])) & 0xFFFFFFFF != soma:
+            raise ErroDriver("resposta Commbox com soma de verificação errada")
+        return origem, destino, comando, bruto[32:]
+
+    def _id_modulo(self):
+        """O módulo é endereçado pelos 4 últimos bytes do MAC (tabela ARP desta máquina)."""
+        ip = self.eq["ip"]
+        try:
+            if os.name == "nt":
+                saida = subprocess.run(["arp", "-a", ip], capture_output=True, text=True, timeout=5,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            else:
+                with open("/proc/net/arp") as f:
+                    saida = f.read()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        for linha in saida.splitlines():
+            partes = linha.split()
+            if ip in partes:
+                mac = next((p for p in partes if re.fullmatch(r"([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}", p)), None)
+                if mac:
+                    return int(re.sub(r"[:-]", "", mac)[-8:], 16)
+        return None
+
+    def _trocar(self, sock, quadro):
+        sock.sendall(quadro)
+        bruto = b""
+        while len(bruto) < 32 or len(bruto) < 32 + struct.unpack_from(">I", bruto, 8)[0]:
+            pedaco = sock.recv(512)
+            if not pedaco:
+                raise ErroDriver("o módulo fechou a conexão")
+            bruto += pedaco
+            if len(bruto) > 4096:
+                raise ErroDriver("resposta Commbox grande demais")
+        return bruto
+
+    def _ler_tcp(self, est):
+        """Comando 3 (estado das portas). Resposta: dados = [entradas][saídas], um bit por porta."""
+        porta = self.eq.get("porta_http") or PORTA_TCP
+        try:
+            sock = socket.create_connection((self.eq["ip"], porta), timeout=self.timeout)
+        except OSError as exc:
+            raise ErroDriver(f"porta {porta} sem resposta ({exc.__class__.__name__})") from exc
+        try:
+            sock.settimeout(self.timeout)
+            ident = est.get("id_modulo") or self._id_modulo()
+            if ident is None:
+                raise ErroDriver("não achei o MAC do módulo na tabela ARP (o agente precisa estar na mesma rede)")
+            bruto = self._trocar(sock, self.montar_quadro(ORIGEM_HOST, ident, CMD_LER_PORTAS))
+        except socket.timeout as exc:
+            raise ErroDriver(f"porta {porta} não respondeu ao pedido Commbox") from exc
+        except OSError as exc:
+            raise ErroDriver(f"porta {porta}: {exc.__class__.__name__}") from exc
+        finally:
+            sock.close()
+        _, _, comando, dados = self.ler_quadro(bruto)
+        if comando != CMD_LER_PORTAS | 0x80000000 or len(dados) < 8:
+            raise ErroDriver(f"resposta Commbox inesperada (comando {comando:#x})")
+        est["id_modulo"] = ident
+        mascara_e, mascara_s = struct.unpack_from(">II", dados)
+        # bit 0 = porta 1; bit ligado = contato fechado (a confirmar com a tela do Sigma/Commbox)
+        entradas = {str(i + 1): bool(mascara_e >> i & 1) for i in range(PORTAS_POR_TIPO)}
+        saidas = {str(i + 1): bool(mascara_s >> i & 1) for i in range(PORTAS_POR_TIPO)}
+        return entradas, saidas, bruto
 
     # ------------------------------------------------------------ HTTP (como o Digifort)
     def _get_auth(self, caminho):
@@ -212,6 +314,13 @@ class CommboxMIO(Driver):
         agora = time.monotonic()
         if est.get("falhou_em") and agora - est["falhou_em"] < ESPERA_APOS_FALHA_S:
             return {"detalhes": {"io_erro": est.get("erro")}} if est.get("erro") else None
+        if self._usa_tcp():
+            try:
+                entradas, saidas, _ = self._ler_tcp(est)
+            except ErroDriver as exc:
+                return {"detalhes": {"io_erro": f"Portas não lidas: {exc}"}}
+            return {"detalhes": {"io": {"entradas": self._lista(entradas), "saidas": self._lista(saidas),
+                                        "fonte": "tcp"}, "io_erro": None}}
         if est.get("modo") != "onvif":
             try:
                 entradas, saidas = self._ler_http()
@@ -279,6 +388,18 @@ class CommboxMIO(Driver):
     def descobrir(self):
         """Mostra as respostas cruas (HTTP e ONVIF) para ajustar o driver a um modelo novo."""
         saida = {}
+        if self._usa_tcp():
+            est = {}
+            try:
+                entradas, saidas, bruto = self._ler_tcp(est)
+                saida["tcp"] = {
+                    "id_modulo": f"{est['id_modulo']:08x}", "resposta_hex": bruto.hex(),
+                    "entradas_entendidas": {k: ("fechado" if v else "aberto") for k, v in entradas.items()},
+                    "saidas_entendidas": {k: ("fechado" if v else "aberto") for k, v in saidas.items()},
+                }
+            except ErroDriver as exc:
+                saida["tcp"] = {"erro": str(exc)}
+            return saida
         try:
             r = self._get_auth(CAMINHO_CANAIS)
             entradas, saidas = self.interpretar_http(r.text)

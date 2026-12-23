@@ -17,3 +17,7 @@ plataforma/db.sqlite3*
 MasterSeg-Agente-Instalador.exe
 plataforma/instalador/
 E-Monitor-Agente-Instalador.exe
+
+# capturas de rede (podem conter senhas de equipamentos)
+*.pcap
+*.pcapng
