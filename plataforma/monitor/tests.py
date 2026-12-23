@@ -1014,9 +1014,32 @@ class TelegramTest(TestCase):
         self._relatorio(cam2, False)
         self.assertIn("C-08", self.enviadas[-1]["text"])
 
+    def test_so_quedas_ignora_degradacao(self):
+        self._ligar()
+        self.assertEqual(self.conta.telegram_avisos, "quedas")  # padrão
+        sw = Equipamento.objects.create(cliente=self.cli, nome="Switch", categoria="switch", ip="10.0.0.9")
+        from .servicos import processar_relatorio
+
+        def ciclo(lat):
+            with self.captureOnCommitCallbacks(execute=True):
+                processar_relatorio(self.ag, {"resultados": [
+                    {"id": sw.pk, "online": True, "latencia_ms": lat, "perda_pct": 0}]})
+        for _ in range(4):  # degrada e volta várias vezes: vira intermitente, mas não é queda
+            ciclo(1.0)
+            ciclo(5000.0)
+        from .models import Evento
+        self.assertEqual(Evento.objects.get(equipamento=sw).decisao, Evento.Decisao.CHAMAR_TECNICO)
+        self.assertEqual(self.enviadas, [])
+        sw2 = Equipamento.objects.create(cliente=self.cli, nome="Switch 2", categoria="switch", ip="10.0.0.10")
+        self._relatorio(sw2, True)
+        self._relatorio(sw2, False)
+        self.assertEqual(len(self.enviadas), 1)
+        self.assertIn("Switch 2 parou de responder", self.enviadas[0]["text"])
+
     def test_filtro_do_que_avisar(self):
         self._ligar()
         self.conta.telegram_cameras = False
+        self.conta.telegram_avisos = "acao"
         self.conta.save()
         cam = Equipamento.objects.create(cliente=self.cli, nome="C-01", categoria="camera", ip="10.0.0.2")
         self._relatorio(cam, True)

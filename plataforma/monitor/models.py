@@ -57,7 +57,8 @@ class Conta(models.Model):
 
     # Avisos no Telegram (Configurações > Telegram). O token do bot fica cifrado.
     class AvisosTelegram(models.TextChoices):
-        ACAO = "acao", "Só o que precisa de alguma ação"
+        QUEDAS = "quedas", "Só quedas e disparos (para mandar técnico)"
+        ACAO = "acao", "Tudo que precisa de alguma ação (inclui degradação)"
         TODOS = "todos", "Todos os problemas"
 
     telegram_ativo = models.BooleanField(default=False)
@@ -65,7 +66,7 @@ class Conta(models.Model):
     telegram_bot = models.CharField(max_length=80, blank=True, editable=False)
     telegram_chat_id = models.CharField(max_length=40, blank=True)
     telegram_chat_nome = models.CharField(max_length=150, blank=True)
-    telegram_avisos = models.CharField(max_length=10, choices=AvisosTelegram.choices, default=AvisosTelegram.ACAO)
+    telegram_avisos = models.CharField(max_length=10, choices=AvisosTelegram.choices, default=AvisosTelegram.QUEDAS)
     telegram_normalizou = models.BooleanField(
         default=True, help_text="Avisa também quando o problema avisado se resolve.")
     telegram_cameras = models.BooleanField(

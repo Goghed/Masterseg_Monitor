@@ -36,6 +36,11 @@ RE_TOKEN = re.compile(r"^\d{5,}:[A-Za-z0-9_-]{30,}$")
 D = Evento.Decisao
 DECISOES_ACAO = {D.CHAMAR_TECNICO, D.AVISAR_CLIENTE, D.ACIONAR_OPERADORA, D.ACAO_REMOTA}
 TIPOS_DISPARO = {Evento.Tipo.ALARME_DISPARO, Evento.Tipo.PERIMETRO_INTRUSAO}
+# "Só quedas": o que parou de vez e pede técnico. Degradação, serviço parado, link
+# instável ou saturado e sinal fraco ficam só no painel.
+TIPOS_QUEDA = {Evento.Tipo.EQUIP_OFFLINE, Evento.Tipo.AGENTE_OFFLINE, Evento.Tipo.FALHA_GERAL,
+               Evento.Tipo.LINK_OFFLINE, Evento.Tipo.PON_QUEDA, Evento.Tipo.ONU_OFFLINE,
+               Evento.Tipo.CANAL_OFFLINE, Evento.Tipo.HDD_ERRO, Evento.Tipo.PERIMETRO_FIBRA}
 # Problema e a recuperação que o encerra.
 PROBLEMA_DA_RECUPERACAO = {
     Evento.Tipo.EQUIP_ONLINE: Evento.FALHAS_EQUIPAMENTO,
@@ -226,6 +231,8 @@ def deve_avisar(conta, evento):
         return False  # consequência de outra queda que já foi avisada
     if conta.telegram_cameras and _camera_fora(evento):
         return True
+    if conta.telegram_avisos == conta.AvisosTelegram.QUEDAS:
+        return evento.tipo in TIPOS_QUEDA
     if conta.telegram_avisos == conta.AvisosTelegram.TODOS:
         return True
     return evento.decisao in DECISOES_ACAO

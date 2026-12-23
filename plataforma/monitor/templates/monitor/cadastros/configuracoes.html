@@ -127,7 +127,8 @@
             {% endfor %}
           </select>
         </div>
-        <p class="cad-sub">“Precisa de ação” = chamar técnico, avisar o cliente, chamado na operadora ou ação remota.
+        <p class="cad-sub">“Só quedas” = equipamento, câmera, link, agente ou ONU que parou de responder, queda geral,
+          câmera sem sinal no gravador, falha de HD e fibra da cerca rompida. Degradação fica só no painel.
           Disparos de alarme e de cerca sempre avisam.</p>
         <label class="campo-check"><input type="checkbox" name="cameras" {% if conta.telegram_cameras %}checked{% endif %}>
           <span>Avisar sempre que uma câmera cair, com a última foto dela</span></label>
