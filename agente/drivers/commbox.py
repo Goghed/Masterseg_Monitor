@@ -1,9 +1,13 @@
 """Commbox MIO (MIO-100, MIO-400, MIO-800): módulos de automação IP com
 entradas digitais e saídas a relé.
 
-A Commbox não publica o protocolo HTTP do módulo, mas o MIO fala ONVIF. O estado
-das portas vem pelos eventos ONVIF (o mesmo padrão de entradas de alarme e relés
-das câmeras):
+Leitura principal: HTTP `GET /getchannel?port=all`, o mesmo endereço que o driver
+de I/O do Digifort usa para os MIO (entradas "ED<n>", saídas "SD<n>"; o Digifort
+aciona saídas com /setchannel?channel=SD<n>&value=..., que este driver NÃO usa:
+o monitoramento só lê).
+
+Se o módulo não responder a esse endereço, cai para os eventos ONVIF (o mesmo
+padrão de entradas de alarme e relés das câmeras):
 
 1. GetCapabilities  -> endereço do serviço de eventos;
 2. CreatePullPointSubscription -> assinatura que fica aberta no módulo;
@@ -25,10 +29,12 @@ import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 
 import requests
+from requests.auth import HTTPBasicAuth
 
 from .base import Driver, ErroDriver, SenhaRecusada
 
-NS_EVENTOS = "http://www.onvif.org/ver10/events/wsdl"
+CAMINHO_CANAIS = "/getchannel?port=all"  # mesmo endereço que o driver de I/O do Digifort consulta
+NS_EVENTOS ="http://www.onvif.org/ver10/events/wsdl"
 ACAO_PULL = "http://www.onvif.org/ver10/events/wsdl/PullPointSubscription/PullMessagesRequest"
 ACAO_RENOVAR = "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/RenewRequest"
 ACAO_CANCELAR = "http://docs.oasis-open.org/wsn/bw-2/SubscriptionManager/UnsubscribeRequest"
@@ -67,6 +73,39 @@ class CommboxMIO(Driver):
         det = self._pagina()
         modelo = re.search(r"MIO[\s-]?\d{3}", det["titulo_web"], re.I)
         return {"modelo": modelo.group(0).upper().replace(" ", "-") if modelo else "", "detalhes": det}
+
+    # ------------------------------------------------------------ HTTP (como o Digifort)
+    def _get_auth(self, caminho):
+        """GET com Digest (padrão do Driver); se o módulo pedir Basic, repete com Basic."""
+        try:
+            return self.get(caminho)
+        except SenhaRecusada:
+            if not self.eq.get("usuario") or self.sessao.auth.__class__ is HTTPBasicAuth:
+                raise
+            self.sessao.auth = HTTPBasicAuth(self.eq["usuario"], self.eq.get("senha") or "")
+            return self.get(caminho)
+
+    @staticmethod
+    def interpretar_http(texto):
+        """Resposta de /getchannel?port=all -> ({id: ativo} entradas, {id: ativo} saídas).
+
+        O formato exato não é público; aceita as variações comuns:
+        ED1=1&ED2=0 / ED1:1 / "ED1":"1" / <ED1>1</ED1> / ED=10110000 (um bit por porta).
+        """
+        portas = {"ED": {}, "SD": {}}
+        for prefixo, destino in portas.items():
+            mascara = re.search(rf'(?<![A-Za-z]){prefixo}"?\s*[=:]\s*"?([01]{{2,}})\b', texto)
+            if mascara:
+                for i, bit in enumerate(mascara.group(1), 1):
+                    destino[str(i)] = bit == "1"
+                continue
+            for m in re.finditer(rf'(?<![A-Za-z]){prefixo}[\s_-]?0*(\d{{1,2}})"?\s*(?:[=:]|>)\s*"?([\w.-]+)',
+                                 texto, re.I):
+                destino[m.group(1)] = m.group(2).strip().lower() in ATIVO
+        return portas["ED"], portas["SD"]
+
+    def _ler_http(self):
+        return self.interpretar_http(self._get_auth(CAMINHO_CANAIS).text)
 
     # ------------------------------------------------------------ ONVIF
     def _soap(self, url, corpo, acao=None):
@@ -162,12 +201,37 @@ class CommboxMIO(Driver):
             achados.append((tipo, num.group(1) if num else ident or "?", str(estado).strip().lower() in ATIVO, topico))
         return achados
 
+    @staticmethod
+    def _lista(d):
+        return [{"id": k, "aberto": not v} for k, v in
+                sorted(d.items(), key=lambda kv: (len(kv[0]), kv[0]))]
+
     def coleta_rapida(self):
         chave = (self.eq["ip"], self.eq.get("porta_http") or 80)
         est = _ESTADO.setdefault(chave, {"entradas": {}, "saidas": {}})
         agora = time.monotonic()
         if est.get("falhou_em") and agora - est["falhou_em"] < ESPERA_APOS_FALHA_S:
             return {"detalhes": {"io_erro": est.get("erro")}} if est.get("erro") else None
+        if est.get("modo") != "onvif":
+            try:
+                entradas, saidas = self._ler_http()
+            except SenhaRecusada:
+                est.update(falhou_em=agora, erro="O módulo recusou o usuário ou a senha do cadastro")
+                return {"detalhes": {"io_erro": est["erro"]}}
+            except ErroDriver as exc:
+                if not str(exc).startswith("HTTP "):  # sem resposta: tenta de novo no próximo ciclo
+                    return {"detalhes": {"io_erro": f"Portas não lidas: {exc}"}}
+                entradas = saidas = None  # o módulo não conhece o endereço
+            if entradas or saidas:
+                est.update(modo="http", falhou_em=None, erro=None)
+                return {"detalhes": {"io": {"entradas": self._lista(entradas), "saidas": self._lista(saidas),
+                                            "fonte": "http"}, "io_erro": None}}
+            if est.get("modo") == "http":
+                return {"detalhes": {"io_erro": "O módulo respondeu, mas sem o estado das portas."}}
+            est["modo"] = "onvif"  # este firmware não tem /getchannel: usa os eventos ONVIF
+        return self._rapida_onvif(est, agora)
+
+    def _rapida_onvif(self, est, agora):
         try:
             if not est.get("assinatura") or agora >= est.get("renovar_em", 0):
                 if est.get("assinatura"):
@@ -200,13 +264,9 @@ class CommboxMIO(Driver):
             est.update(falhou_em=agora, erro=f"Portas não lidas: {exc}", assinatura=None)
             return {"detalhes": {"io_erro": est["erro"]}}
         est["falhou_em"] = est["erro"] = None
-
-        def lista(d):
-            return [{"id": k, "aberto": not v} for k, v in
-                    sorted(d.items(), key=lambda kv: (len(kv[0]), kv[0]))]
         if not est["entradas"] and not est["saidas"]:
             return {"detalhes": {"io_erro": "O módulo aceitou a assinatura, mas ainda não informou o estado das portas."}}
-        return {"detalhes": {"io": {"entradas": lista(est["entradas"]), "saidas": lista(est["saidas"]),
+        return {"detalhes": {"io": {"entradas": self._lista(est["entradas"]), "saidas": self._lista(est["saidas"]),
                                     "fonte": "onvif"}, "io_erro": None}}
 
     def _assinar_de_novo(self, est):
@@ -217,8 +277,20 @@ class CommboxMIO(Driver):
 
     # ------------------------------------------------------------ bancada
     def descobrir(self):
-        """Mostra as respostas cruas do ONVIF (para ajustar o driver a um modelo novo)."""
+        """Mostra as respostas cruas (HTTP e ONVIF) para ajustar o driver a um modelo novo."""
         saida = {}
+        try:
+            r = self._get_auth(CAMINHO_CANAIS)
+            entradas, saidas = self.interpretar_http(r.text)
+            saida["http_getchannel"] = {
+                "status": r.status_code, "tipo": r.headers.get("Content-Type", ""),
+                "autenticacao": self.sessao.auth.__class__.__name__ if self.sessao.auth else "nenhuma",
+                "bruto": r.text[:4000],
+                "entradas_entendidas": {k: ("fechado" if v else "aberto") for k, v in entradas.items()},
+                "saidas_entendidas": {k: ("fechado" if v else "aberto") for k, v in saidas.items()},
+            }
+        except ErroDriver as exc:
+            saida["http_getchannel"] = {"erro": str(exc)}
         try:
             saida["eventos"] = self._endereco_eventos()
             assinatura = self._assinar()
