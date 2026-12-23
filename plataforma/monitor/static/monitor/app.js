@@ -487,6 +487,8 @@
     }
     const disparando = det.alarme ? blocoAlarme(det.alarme, extras) : false;
     if (det.olt) blocoOlt(det.olt, extras);
+    if (det.io) blocoIO(det.io, extras);
+    else if (det.io_erro) extras.push(`<div><h3>Portas de I/O</h3><p class="io-erro">${esc(det.io_erro)}</p></div>`);
     const cercaRecente = det.perimetro || det.cerca_status || e.categoria === "perimetro"
       ? blocoPerimetro(det.perimetro || {}, det.cerca_status, extras, e.canais_em_uso || 4) : false;
     (det.hdds || []).forEach((h) => {
@@ -519,6 +521,17 @@
     if (bps >= 1e6) return `${(bps / 1e6).toFixed(bps >= 1e8 ? 0 : 1)} Mbps`;
     return `${Math.round(bps / 1e3)} kbps`;
   }
+  // Módulo de I/O (Commbox MIO): entradas e saídas, verde = aberto, vermelho = fechado.
+  function blocoIO(io, extras) {
+    const linha = (rotulo, portas) => {
+      if (!portas || !portas.length) return "";
+      const abertas = portas.filter((p) => p.aberto).length;
+      return `<h3>${rotulo}: ${abertas} aberta${abertas === 1 ? "" : "s"}, ${portas.length - abertas} fechada${portas.length - abertas === 1 ? "" : "s"}</h3>
+        <div class="io-portas">${portas.map((p) => `<i data-aberto="${!!p.aberto}" title="${rotulo.slice(0, -1)} ${esc(p.id)}: ${p.aberto ? "Aberto" : "Fechado"}">${esc(p.id)}</i>`).join("")}</div>`;
+    };
+    extras.push(`<div class="io">${linha("Entradas", io.entradas)}${linha("Saídas", io.saidas)}</div>`);
+  }
+
   // Central de alarme: partições (armada/desarmada/disparo) e zonas fora do normal.
   const ROTULO_ARMACAO = { armada: "Armada", armada_parcial: "Armada parcial", desarmada: "Desarmada" };
   const ROTULO_ZONA = { disparada: "disparada", aberta: "aberta", falha: "com falha", tamper: "violada (tamper)",

@@ -35,7 +35,7 @@ from fotos import tirar_foto  # noqa: E402
 from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.16"
+VERSAO = "1.0.17"
 log = logging.getLogger("agente")
 
 # Atualização automática: o agente só se troca por um .exe assinado com esta chave

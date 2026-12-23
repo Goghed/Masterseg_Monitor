@@ -869,3 +869,8 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .plat-acesso-id input { height: 38px; padding: 0 10px; font: inherit; color: var(--texto); background: var(--base); border: 1px solid var(--linha); border-radius: 8px; }
 .plat-acesso-id input:focus { outline: none; border-color: var(--acento); }
 .plat-nova { margin: -8px 0 14px; }
+/* Portas de I/O (Commbox MIO) */
+.io-portas { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 10px; }
+.io-portas i { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 4px; border-radius: 6px; font-style: normal; font-size: 12.5px; font-weight: 650; color: #0c1a30; background: var(--offline); }
+.io-portas i[data-aberto="true"] { background: var(--online); }
+.io-erro { margin: 4px 0 0; font-size: 13px; color: var(--texto-2); }
