@@ -737,22 +737,29 @@ class GeradorLicencasTest(TestCase):
         self.assertContains(self.client.get(reverse("plataforma")), "Gerar licenças")
         self.assertEqual(self.client.get(url).status_code, 200)
 
-    def test_gerar_e_ativar(self):
+    def test_conta_desta_plataforma_libera_sem_chave_privada(self):
         from . import licenca
         from .models import Conta, LicencaEmitida
+        self.pem.unlink()  # como no servidor: sem a chave privada
         self.client.force_login(self.dono)
-        conta = Conta.objects.create(nome="Revenda Sul")
-        r = self.client.post(reverse("gerador_licencas"), {"instalacao": conta.codigo.lower(), "clientes": "7",
+        for conta in (Conta.objects.create(nome="Revenda Sul"), Conta.objects.get(principal=True)):
+            r = self.client.post(reverse("gerador_licencas"), {"instalacao": conta.codigo.lower().replace("-", ""),
+                                                               "clientes": "7", "titular": "Empresa X"}, follow=True)
+            self.assertContains(r, f"7 clientes liberados na conta {conta.nome}")
+            self.assertEqual(licenca.situacao(conta)["clientes_limite"], 7)
+            self.assertFalse(licenca.situacao(conta)["demo"])
+        self.assertEqual(LicencaEmitida.objects.count(), 0)
+
+    def test_gerar_chave_para_instalacao_de_fora(self):
+        from . import licenca
+        from .models import LicencaEmitida
+        self.client.force_login(self.dono)
+        r = self.client.post(reverse("gerador_licencas"), {"instalacao": "zzzz-yyyy-xxxx", "clientes": "7",
                                                            "titular": "Empresa X"})
         lic = LicencaEmitida.objects.get()
         self.assertContains(r, lic.chave)
-        self.assertContains(r, "Ativar na conta Revenda Sul")
         dados = licenca.ler_chave(lic.chave)
-        self.assertEqual((dados["inst"], dados["cli"], dados["tit"]), (conta.codigo, 7, "Empresa X"))
-        r = self.client.post(reverse("plat_conta", args=[conta.pk]), {"acao": "ativar_chave", "chave": lic.chave},
-                             follow=True)
-        self.assertContains(r, f"Licença {lic.codigo} ativada em Revenda Sul")
-        self.assertEqual(licenca.situacao(conta)["clientes_limite"], 7)
+        self.assertEqual((dados["inst"], dados["cli"], dados["tit"]), ("ZZZZ-YYYY-XXXX", 7, "Empresa X"))
 
     def test_erros(self):
         from .models import LicencaEmitida

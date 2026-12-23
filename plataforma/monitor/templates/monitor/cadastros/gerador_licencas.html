@@ -4,13 +4,14 @@
 <div class="cad-cab">
   <div>
     <h1 class="titulo-tela">Gerar licenças</h1>
-    <p class="bloco-resumo">Só você vê esta página. Cada chave vale para o código de uma conta e libera o número de clientes escolhido. Para contas desta plataforma, o mais fácil é liberar direto na página da conta.</p>
+    <p class="bloco-resumo">Só você vê esta página. Para uma conta desta plataforma (inclusive a sua), a licença é ativada
+      direto na conta, na hora. A chave para copiar só é gerada para instalações fora desta plataforma.</p>
   </div>
 </div>
 
 {% if problema_chave %}
-<p class="cad-aviso lic-excedido" role="alert">{{ problema_chave }} Envie o arquivo <code>licenca_privada.pem</code>
-  para esse caminho no servidor para poder gerar licenças.</p>
+<p class="cad-nota" role="note">Contas desta plataforma: funciona normalmente. Chaves para instalações de fora: precisam do
+  arquivo <code>licenca_privada.pem</code> no servidor, que não está aqui ({{ problema_chave }}).</p>
 {% endif %}
 
 <div class="cad-grade com-lateral">
@@ -62,7 +63,7 @@
         </div>
       </div>
       <div class="cad-acoes" style="margin-top:16px">
-        <button class="cad-botao cad-botao-forte" type="submit"{% if problema_chave %} disabled{% endif %}>Gerar licença</button>
+        <button class="cad-botao cad-botao-forte" type="submit">Gerar licença</button>
       </div>
     </form>
 

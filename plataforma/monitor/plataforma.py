@@ -424,6 +424,16 @@ def gerador_licencas(request):
             validade = date.fromisoformat(validade) if validade else None
             if validade and validade < timezone.localdate():
                 raise licenca.LicencaInvalida("A validade não pode estar no passado.")
+            procurado = _so_letras(request.POST.get("instalacao"))
+            conta = next((c for c in Conta.objects.only("pk", "codigo", "nome")
+                          if procurado and _so_letras(c.codigo) == procurado), None)
+            if conta:
+                # Conta desta plataforma: ativa direto, sem chave (não precisa da chave privada).
+                lic = licenca.liberar(conta, int(request.POST.get("clientes") or 0), validade,
+                                      request.POST.get("titular", "").strip(), request.user.get_username())
+                messages.success(request, f"{_qtd(lic.clientes, 'cliente liberado', 'clientes liberados')} na conta "
+                                          f"{conta.nome} (licença {lic.codigo}). Já está valendo, sem chave para colar.")
+                return redirect("gerador_licencas")
             gerada = licenca.emitir(request.POST.get("instalacao", ""),
                                     int(request.POST.get("clientes") or 0),
                                     request.POST.get("titular", ""), validade, request.user.get_username())
