@@ -17,9 +17,12 @@ O que é lido:
   /tool/netwatch                                           hosts que vocês já vigiam no roteador
 
 Crie no MikroTik um usuário só leitura para o agente:
-  /user group add name=monitor policy=read,api,rest-api,test,winbox
+  RouterOS 7: /user group add name=monitor policy=read,api,rest-api,test,winbox
+  RouterOS 6: /user group add name=monitor policy=read,api,test,winbox   (não existe rest-api)
   /user add name=monitor group=monitor password=...
-(`test` é a política que libera o ping.)
+  /ip service enable api        (RouterOS 6: é por ela, porta 8728, que o agente lê)
+(`test` é a política que libera o ping.) RouterOS 6 anterior ao 6.43 usa o login antigo
+da API: o agente tenta os dois sozinho.
 """
 import re
 import threading
@@ -28,14 +31,17 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from requests.auth import HTTPBasicAuth
 
-from .base import Driver, ErroDriver
+from .base import Driver, ErroDriver, SenhaRecusada
 
 try:
     import librouteros  # só necessário para RouterOS 6
 except ImportError:  # pragma: no cover
     librouteros = None
 
-# Lembra, por equipamento, qual acesso funcionou (REST ou API).
+# Portas extras do cadastro que certamente não são a API clássica.
+PORTAS_NAO_API = {21, 22, 23, 80, 443, 8291, 8729}
+
+# Lembra, por equipamento, qual acesso funcionou (REST ou API) e a porta da API.
 _ACESSO = {}
 _TRAVA = threading.Lock()
 
@@ -87,6 +93,27 @@ def inteiro(v, padrao=None):
         return padrao
 
 
+def _falha_de_login(exc):
+    t = str(exc).lower()
+    return any(p in t for p in ("cannot log in", "invalid user", "password", "login", "=ret=", "trap"))
+
+
+def explicar_api(exc, porta=8728):
+    """Erro da API clássica -> o que ajustar no MikroTik."""
+    t = f"{exc.__class__.__name__} {exc}".lower()
+    if "refused" in t or "10061" in t:
+        return (f"porta {porta} recusada: o serviço api está desligado. No MikroTik: "
+                "/ip service enable api (e libere o IP do agente em /ip service set api address=)")
+    if "timed out" in t or "timeout" in t or "10060" in t:
+        return (f"porta {porta} sem resposta: serviço api desligado, restrito por address em /ip service "
+                "ou bloqueado no firewall (input)")
+    if "permission" in t:
+        return "o usuário não tem a política api: /user group set monitor policy=read,api,test,winbox"
+    if "invalid user" in t or "cannot log in" in t or "password" in t:
+        return "usuário ou senha recusados (confira o cadastro)"
+    return str(exc)[:160]
+
+
 # ---------------------------------------------------------------- acessos
 class _Rest:
     def __init__(self, base, usuario, senha, timeout):
@@ -105,7 +132,10 @@ class _Rest:
             except ValueError:
                 msg = r.text[:120]
             raise ErroDriver(f"REST {caminho}: {msg}")
-        dados = r.json()
+        try:
+            dados = r.json()
+        except ValueError as exc:  # página do WebFig (RouterOS 6) em vez de JSON
+            raise ErroDriver(f"REST {caminho}: resposta não é JSON") from exc
         return dados if isinstance(dados, list) else [dados]
 
     def listar(self, caminho):
@@ -131,11 +161,19 @@ class _Api:
         if librouteros is None:
             raise ErroDriver("RouterOS sem REST e biblioteca librouteros não instalada "
                              "(pip install librouteros)")
-        try:
-            self.api = librouteros.connect(host=host, port=porta, username=usuario,
-                                           password=senha, timeout=timeout)
-        except Exception as exc:  # noqa: BLE001
-            raise ErroDriver(f"API 8728: {exc}") from exc
+        from librouteros.login import plain, token
+        ultimo = None
+        # plain: RouterOS 6.43+ e 7; token: RouterOS 6 anterior ao 6.43 (desafio MD5).
+        for metodo in (plain, token):
+            try:
+                self.api = librouteros.connect(host=host, port=porta, username=usuario, password=senha,
+                                               timeout=timeout, login_method=metodo)
+                return
+            except Exception as exc:  # noqa: BLE001
+                ultimo = exc
+                if not _falha_de_login(exc):
+                    break  # porta fechada / sem resposta: o outro login não muda nada
+        raise ErroDriver(f"API {porta}: {explicar_api(ultimo, porta)}") from ultimo
 
     @staticmethod
     def _norm(linhas):
@@ -195,20 +233,55 @@ class MikroTik(Driver):
         erros = []
         for tipo in tentativas:
             try:
-                if tipo == "rest":
-                    a = _Rest(self.base, usuario, senha, self.timeout)
-                    a.listar("system/resource")
-                else:
-                    a = _Api(self.eq["ip"], self.eq.get("porta_api") or 8728, usuario, senha, self.timeout)
+                a = self._rest(usuario, senha) if tipo == "rest" else self._api(usuario, senha)
                 with _TRAVA:
                     _ACESSO[eid] = tipo
                 self._acesso = a
                 return a
             except ErroDriver as exc:
                 erros.append(str(exc))
-                if "401" in str(exc):
-                    break  # senha errada: não adianta tentar o outro caminho
+        raise ErroDriver("Sem acesso ao RouterOS. " + "; ".join(erros))
+
+    def _api(self, usuario, senha):
+        """API clássica na 8728 ou na porta que o roteador usa (cadastre em "Portas extras",
+        ex.: 56911). A porta que funcionou fica guardada para os próximos ciclos."""
+        chave = ("porta_api", self.eq.get("id"))
+        outras = [p for p in self.eq.get("portas") or [] if p not in PORTAS_NAO_API]
+        portas = [p for p in dict.fromkeys([_ACESSO.get(chave), self.eq.get("porta_api"), *outras, 8728]) if p]
+        erros = []
+        for porta in portas:
+            try:
+                a = _Api(self.eq["ip"], porta, usuario, senha, self.timeout)
+            except ErroDriver as exc:
+                erros.append(str(exc))
+                if "senha" in str(exc) or "política" in str(exc):
+                    break  # a porta é a certa; o problema é o usuário
+                continue
+            with _TRAVA:
+                _ACESSO[chave] = porta
+            return a
         raise ErroDriver("; ".join(erros))
+
+    def _rest(self, usuario, senha):
+        """REST no endereço cadastrado; se falhar, tenta HTTPS 443 e HTTP 80 (REST pelo www é do 7.9+)."""
+        ip = self.eq["ip"]
+        bases = list(dict.fromkeys([self.base, f"https://{ip}", f"http://{ip}"]))
+        motivo = ""
+        for base in bases:
+            a = _Rest(base, usuario, senha, self.timeout)
+            try:
+                a.listar("system/resource")
+                return a
+            except SenhaRecusada:
+                if "REST" not in motivo:
+                    motivo = "usuário ou senha recusados no serviço web (401)"
+            except ErroDriver as exc:
+                texto = str(exc)
+                if "REST system/resource" in texto:  # o servidor web respondeu, mas sem REST
+                    motivo = "o roteador respondeu, mas não tem API REST (só existe no RouterOS 7.1 ou mais novo)"
+                elif not motivo:
+                    motivo = "serviços www/www-ssl sem resposta"
+        raise ErroDriver(f"REST: {motivo}")
 
     # ------------------------------------------------------------ coletas
     def coletar(self):
