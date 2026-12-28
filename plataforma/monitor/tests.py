@@ -1292,3 +1292,16 @@ class AnaliseRedeTest(TestCase):
         PerfilUsuario.objects.create(usuario=intruso, conta=outra)
         self.client.force_login(intruso)
         self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_usa_o_agente_online_mais_novo_e_nao_o_primeiro(self):
+        from django.utils import timezone
+        staff = User.objects.create_user("s", password="x", is_staff=True)
+        cli = Cliente.objects.create(nome="Fazenda", chave="AN-2")
+        velho = Agente.objects.create(cliente=cli, versao="1.0.18")  # instalação antiga, sem contato
+        novo = Agente.objects.create(cliente=cli, versao="1.0.19", ultimo_contato=timezone.now())
+        self.client.force_login(staff)
+        r = self.client.post(reverse("api_analise_rede", args=[cli.chave]))
+        self.assertEqual(r.status_code, 200, r.content)
+        velho.refresh_from_db()
+        novo.refresh_from_db()
+        self.assertEqual((velho.comando or "", novo.comando), ("", "analisar_rede"))

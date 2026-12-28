@@ -490,12 +490,18 @@ def api_analise_rede(request, chave):
     from .models import AnaliseRede
     cli = get_object_or_404(Cliente, chave__iexact=chave, conta=conta_de(request))
     if request.method == "POST":
-        ag = next((a for a in cli.agentes.filter(ativo=True).order_by("pk")), None)
-        if not ag:
+        # O cliente pode ter mais de um agente (ou um registro velho de uma instalação
+        # anterior): usa o que está online e na versão mais nova, não o primeiro cadastrado.
+        agentes = sorted(cli.agentes.filter(ativo=True),
+                         key=lambda a: (a.online, _versao(a.versao), -a.pk), reverse=True)
+        if not agentes:
             return JsonResponse({"erro": "Este cliente não tem agente."}, status=409)
+        ag = agentes[0]
         if _versao(ag.versao) < VERSAO_ANALISE:
-            return JsonResponse({"erro": f"O agente está na versão {ag.versao or '?'}: a análise da rede precisa da "
-                                         "1.0.19 ou mais nova. Atualize o agente em Agentes."}, status=409)
+            lista = ", ".join(f"{a.hostname or a.nome} {a.versao or '?'}{'' if a.online else ' (sem contato)'}"
+                              for a in agentes)
+            return JsonResponse({"erro": f"Nenhum agente deste cliente está na 1.0.19 ou mais nova (agentes: {lista}). "
+                                         "Atualize o agente em Agentes."}, status=409)
         if not ag.online:
             return JsonResponse({"erro": "O agente está sem contato: a análise roda no PC dele."}, status=409)
         if ag.comando and ag.comando != Agente.Comando.ANALISAR_REDE:
