@@ -522,3 +522,53 @@ def api_analise_rede(request, chave):
     pronta = atual if atual and atual.estado == AnaliseRede.Estado.PRONTA else (
         AnaliseRede.objects.filter(cliente=cli, estado=AnaliseRede.Estado.PRONTA).select_related("agente").first())
     return JsonResponse({"atual": _analise_json(atual), "ultima_pronta": _analise_json(pronta) if pronta else None})
+
+
+NOTAS_RELATORIO = {
+    "ok": ("OK", "✓"), "atencao": ("Atenção", "!"), "ruim": ("Ruim", "✕"),
+    "fora": ("Sem resposta", "–"), "info": ("Informação", "i"),
+}
+
+
+def _celulas(a):
+    """Uma letra por rodada para o mapa: o (ok), p (pico), x (perda), f (não respondeu)."""
+    if a["nota"] == "fora":
+        return "f" * len(a["amostras"])
+    picos = set(a.get("picos") or [])
+    return "".join("x" if v is None else "p" if i in picos else "o" for i, v in enumerate(a["amostras"]))
+
+
+@login_required
+def relatorio_analise_rede(request, chave, pk):
+    """Relatório da análise para imprimir / salvar em PDF e levar ao cliente."""
+    from .models import AnaliseRede
+    cli = get_object_or_404(Cliente, chave__iexact=chave, conta=conta_de(request))
+    an = get_object_or_404(AnaliseRede.objects.select_related("agente"), pk=pk, cliente=cli,
+                           estado=AnaliseRede.Estado.PRONTA)
+    r = an.resultado or {}
+    eqs = {e.pk: e for e in Equipamento.objects.filter(cliente=cli, pk__in=[a["id"] for a in r.get("aparelhos", [])
+                                                                              if a.get("id")])}
+    aparelhos = []
+    for a in r.get("aparelhos", []):
+        e = eqs.get(a.get("id"))
+        aparelhos.append({**a, "rotulo": NOTAS_RELATORIO[a["nota"]], "celulas": _celulas(a),
+                          "categoria_nome": e.get_categoria_display() if e else "",
+                          "fabricante_nome": e.get_fabricante_display() if e and e.fabricante != "outro" else "",
+                          "modelo": e.modelo if e else "", "serial": e.serial if e else ""})
+    problemas = [a for a in aparelhos if a["nota"] != "ok"]
+    # Mapa: só quem teve algum evento (e o roteador/internet como referência), no máximo 40 linhas.
+    mapa = [a for a in aparelhos if a["extra"] or "x" in a["celulas"] or "p" in a["celulas"] or a["nota"] == "fora"][:40]
+    conclusoes = [{**c, "rotulo": NOTAS_RELATORIO[c["gravidade"]]} for c in r.get("conclusoes", [])]
+    orcamento = [c for c in conclusoes if c["gravidade"] in ("ruim", "atencao")]
+    pior_perda = max((a["perda"] or 0 for a in aparelhos if a["nota"] != "fora"), default=0) or 1
+    barras = [{**a, "largura": round(100 * a["perda"] / pior_perda)}
+              for a in sorted(aparelhos, key=lambda a: -(a["perda"] or 0)) if a["nota"] != "fora" and a["perda"]][:12]
+    conta = cli.conta
+    return render(request, "monitor/relatorio_analise.html", {
+        "cli": cli, "an": an, "r": r, "resumo": r.get("resumo", {}), "conclusoes": conclusoes,
+        "orcamento": orcamento, "aparelhos": aparelhos, "problemas": problemas, "mapa": mapa, "barras": barras,
+        "empresa": conta.nome if conta else "E-Monitor", "conta": conta,
+        "agente": (an.agente.hostname or an.agente.nome) if an.agente else "",
+        "rede": r.get("rede", {}), "pc": r.get("pc", {}), "imprimir": request.GET.get("imprimir") == "1",
+        "gerado_em": timezone.now(), "gerado_por": request.user.get_full_name() or request.user.get_username(),
+    })

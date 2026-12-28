@@ -166,9 +166,10 @@ def diagnosticar(dados, equipamentos, bases):
     medidos = [a for a in locais if a["nota"] != "fora"]
     conclusoes, explicados = [], set()
 
-    def concluir(gravidade, titulo, texto, lista=(), acao=""):
+    def concluir(gravidade, titulo, texto, lista=(), acao="", suspeito=""):
+        # suspeito: o equipamento (ou trecho) a conferir/trocar; vai para o orçamento do relatório.
         conclusoes.append({"gravidade": gravidade, "titulo": titulo, "texto": texto,
-                           "aparelhos": _nomes(lista), "acao": acao})
+                           "aparelhos": _nomes(lista), "acao": acao, "suspeito": suspeito})
         explicados.update(id(a) for a in lista)
 
     pc = dados.get("pc") or {}
@@ -182,11 +183,12 @@ def diagnosticar(dados, equipamentos, bases):
     geral = next((g for g in grupos if medidos and sum(1 for a in g if a["id"]) >= max(3, 0.7 * len(medidos))), None)
     if geral:
         concluir("ruim", "Quase toda a rede falha nos mesmos instantes",
-                 "Os aparelhos perdem pacotes juntos, " + ("inclusive o roteador. " if gateway in geral else "") +
+                 "Os aparelhos perdem pacotes juntos" + (", inclusive o roteador. " if gateway in geral else ". ") +
                  "Quando tudo falha ao mesmo tempo, o problema está no trecho que todos dividem com o PC do agente: "
                  "a placa de rede ou o cabo do PC, a porta do switch onde ele está ligado, ou o switch principal.",
                  geral, acao="Confira o cabo e a porta do PC do agente e o switch principal (fonte, aquecimento, "
-                             "luzes de link). " + " ".join(avisos_pc))
+                             "luzes de link). " + " ".join(avisos_pc),
+                 suspeito="Cabo/porta do PC do agente ou switch principal")
 
     # 2) Grupos menores: aparelhos que dividem um trecho.
     for g in grupos:
@@ -213,7 +215,13 @@ def diagnosticar(dados, equipamentos, bases):
                      "passam pelo mesmo switch, cabo ou fonte. Confira o que eles têm em comum. "
                      "Dica: cadastre o \"Depende de\" de cada um para a análise dar o nome do trecho.")
             titulo = f"{len(g)} aparelhos falham juntos"
-        concluir(_pior(g) if _pior(g) != "ok" else "atencao", titulo, texto, g)
+        if pai_nome and pid in ids:
+            suspeito = f"Cabo de subida / switch acima de {pai_nome}"
+        else:
+            suspeito = pai_nome or "Switch, cabo ou fonte em comum (" + ", ".join(_nomes(g)[:4]) + ")"
+        concluir(_pior(g) if _pior(g) != "ok" else "atencao", titulo, texto, g,
+                 acao=f"Confira {pai_nome}: porta, fonte, aquecimento e o cabo de subida." if pai_nome and pid not in ids
+                 else "", suspeito=suspeito)
 
     # 3) Vários filhos do mesmo equipamento com problema (mesmo sem falhar nas mesmas rodadas).
     filhos = {}
@@ -226,7 +234,7 @@ def diagnosticar(dados, equipamentos, bases):
             nome = equipamentos.get(pid, {}).get("nome", "o equipamento acima deles")
             concluir(_pior(ruins), f"Vários aparelhos ligados em {nome} com problema",
                      f"{len(ruins)} de {len(lista)} aparelhos que dependem de {nome} estão instáveis. "
-                     f"Confira {nome} e o cabo de subida dele.", ruins)
+                     f"Confira {nome} e o cabo de subida dele.", ruins, suspeito=nome)
 
     # 4) Internet x rede local.
     if internet and internet["nota"] in ("atencao", "ruim", "fora"):
@@ -234,14 +242,16 @@ def diagnosticar(dados, equipamentos, bases):
             concluir(internet["nota"] if internet["nota"] != "fora" else "ruim", "Internet instável",
                      f"O roteador responde bem, mas a internet {'não respondeu' if internet['nota'] == 'fora' else 'está ruim'}"
                      f" ({'; '.join(internet['motivos'])}). O problema está no link da operadora, não na rede local.",
-                     [internet], acao="Verifique o link no roteador e, se seguir, abra chamado na operadora.")
+                     [internet], acao="Verifique o link no roteador e, se seguir, abra chamado na operadora.",
+                     suspeito="Link da operadora")
         elif id(internet) not in explicados:
             concluir(internet["nota"] if internet["nota"] != "fora" else "ruim", "Internet instável",
                      "A internet está ruim; " + "; ".join(internet["motivos"]) + ".", [internet])
     if gateway and gateway["nota"] in ("atencao", "ruim") and id(gateway) not in explicados:
         concluir(gateway["nota"], "Roteador instável",
                  f"O roteador (gateway do PC) {'; '.join(gateway['motivos'])}. Ele é o caminho de toda a rede: "
-                 "confira CPU e temperatura dele e o cabo até o switch principal.", [gateway])
+                 "confira CPU e temperatura dele e o cabo até o switch principal.", [gateway],
+                 suspeito="Roteador")
 
     # 5) Problemas isolados: só aquele aparelho.
     isolados = sorted((a for a in medidos if a["nota"] in ("atencao", "ruim") and id(a) not in explicados),
@@ -250,7 +260,8 @@ def diagnosticar(dados, equipamentos, bases):
         concluir(a["nota"], f"Problema isolado em {a['nome']}",
                  f"{a['nome']} {'; '.join(a['motivos'])}. Como a rede em volta está bem, o problema é do próprio "
                  "aparelho, do cabo dele ou da porta dele no switch.", [a],
-                 acao="Troque o cabo/porta do switch ou reinicie o aparelho; confira a fonte (PoE).")
+                 acao="Troque o cabo/porta do switch ou reinicie o aparelho; confira a fonte (PoE).",
+                 suspeito=a["nome"])
     if len(isolados) > 8:
         resto = isolados[8:]
         concluir(_pior(resto), f"Mais {len(resto)} aparelhos instáveis",
@@ -265,11 +276,13 @@ def diagnosticar(dados, equipamentos, bases):
         concluir("ruim", "Aparelhos na rede, mas sem responder",
                  "Estes aparelhos aparecem na rede (responderam ao ARP), mas não respondem a ping nem às portas: "
                  "estão travados ou com o serviço parado. A rede até eles está funcionando.", travados,
-                 acao="Reinicie o aparelho (ou a porta PoE dele).")
+                 acao="Reinicie o aparelho (ou a porta PoE dele).", suspeito=", ".join(_nomes(travados)))
     if sumidos:
         concluir("ruim", "Aparelhos que não responderam",
                  "Não responderam e não aparecem na rede: desligados, sem cabo, sem energia (PoE) ou com o IP "
-                 "do cadastro errado.", sumidos)
+                 "do cadastro errado.", sumidos,
+                 acao="Confira energia/PoE, o cabo e o IP do cadastro; se o aparelho estiver ligado e sem link, "
+                      "ele ou a porta dele estão com defeito.", suspeito=", ".join(_nomes(sumidos)))
 
     # 7) IP com outro MAC: conflito de IP ou aparelho trocado.
     trocados = [a for a in locais if a["mac"] and arp.get(a["ip"]) and _mac(a["mac"]) != arp[a["ip"]]]

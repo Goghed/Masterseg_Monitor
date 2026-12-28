@@ -1305,3 +1305,38 @@ class AnaliseRedeTest(TestCase):
         velho.refresh_from_db()
         novo.refresh_from_db()
         self.assertEqual((velho.comando or "", novo.comando), ("", "analisar_rede"))
+
+    def test_relatorio_pdf(self):
+        from django.utils import timezone
+        from .models import AnaliseRede
+        from . import rede_local
+        staff = User.objects.create_user("s", password="x", is_staff=True)
+        cli = Cliente.objects.create(nome="Fazenda", chave="AN-3")
+        sw = Equipamento.objects.create(cliente=cli, nome="Switch Galpão", categoria="switch", ip="10.0.0.2")
+        cams = [Equipamento.objects.create(cliente=cli, nome=f"Cam {i}", categoria="camera", ip=f"10.0.0.{20 + i}",
+                                           depende_de=sw, modelo="VIP 1230") for i in range(3)]
+        falha = [1.0] * 30
+        for i in (3, 9, 15, 21):
+            falha[i] = None
+        dados = {"rodadas": 30, "intervalo_s": 1.0,
+                 "itens": [{"id": sw.pk, "amostras": [1.0] * 30}] + [{"id": c.pk, "amostras": falha} for c in cams]
+                 + [{"id": Equipamento.objects.create(cliente=cli, nome=f"Boa {i}", categoria="camera",
+                                                       ip=f"10.0.0.{40 + i}").pk, "amostras": [1.0] * 30}
+                    for i in range(4)],
+                 "rede": {"faixas": [], "aparelhos": []}, "pc": {}}
+        an = AnaliseRede.objects.create(cliente=cli, estado=AnaliseRede.Estado.PRONTA, dados=dados,
+                                        concluida_em=timezone.now())
+        rede_local.processar(an)
+        an.save()
+        url = reverse("relatorio_analise_rede", args=[cli.chave, an.pk])
+        self.assertEqual(self.client.get(url).status_code, 302)  # precisa de login
+        self.client.force_login(staff)
+        html = self.client.get(url).content.decode()
+        self.assertIn("Itens para orçamento", html)
+        self.assertIn("Problema provável em Switch Galpão", html)
+        self.assertIn("<b>Switch Galpão</b>", html)  # suspeito no orçamento
+        self.assertIn("VIP 1230", html)
+        self.assertIn('class="t-x"', html)
+        # Análise não pronta ou de outro cliente: 404.
+        outro = Cliente.objects.create(nome="Outro", chave="AN-4")
+        self.assertEqual(self.client.get(reverse("relatorio_analise_rede", args=[outro.chave, an.pk])).status_code, 404)

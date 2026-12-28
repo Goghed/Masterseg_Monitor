@@ -903,7 +903,8 @@
     d.setAttribute("aria-labelledby", "an-titulo");
     d.innerHTML = `<div class="an-cab">
         <div><h2 id="an-titulo">Análise da rede local</h2><p class="an-sub" id="an-sub"></p></div>
-        <div class="an-acoes"><button class="cad-botao cad-botao-forte" type="button" data-an-iniciar>Analisar agora</button>
+        <div class="an-acoes"><a class="cad-botao" data-an-pdf target="_blank" rel="noopener" hidden>Exportar PDF</a>
+          <button class="cad-botao cad-botao-forte" type="button" data-an-iniciar>Analisar agora</button>
           <button class="an-fechar" type="button" data-an-fechar aria-label="Fechar">×</button></div>
       </div>
       <div class="an-estado" id="an-estado" aria-live="polite"></div>
@@ -974,6 +975,9 @@
     const rodando = atual.estado === "pedida" || atual.estado === "andamento";
     $("[data-an-iniciar]", d).disabled = rodando;
     $("[data-an-iniciar]", d).textContent = pronta ? "Analisar de novo" : "Analisar agora";
+    const pdf = $("[data-an-pdf]", d);
+    pdf.hidden = !(pronta && pronta.resultado);
+    if (!pdf.hidden) pdf.href = `/cliente/${encodeURIComponent(chave)}/analise-rede/${pronta.id}/relatorio/?imprimir=1`;
     const est = $("#an-estado", d);
     if (atual.estado === "pedida") {
       est.innerHTML = `<div class="an-progresso"><i></i><p><b>Aguardando o agente pegar o pedido</b>, no próximo contato dele (até 30 s).</p></div>`;

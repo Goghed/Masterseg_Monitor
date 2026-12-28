@@ -887,6 +887,8 @@ body[data-page="cadastros"] { color-scheme: dark; }
 .an-cab h2 { margin: 0; font-size: 20px; }
 .an-sub { margin: 4px 0 0; font-size: 13px; color: var(--texto-2); }
 .an-acoes { display: flex; gap: 10px; align-items: center; }
+.an-acoes [hidden] { display: none; }
+.an-acoes a.cad-botao { text-decoration: none; }
 .an-fechar { background: none; border: 0; color: var(--texto-2); font-size: 28px; line-height: 1; cursor: pointer; padding: 0 4px; }
 .an-fechar:hover { color: var(--texto); }
 .an-estado:not(:empty) { padding: 14px 22px 0; }

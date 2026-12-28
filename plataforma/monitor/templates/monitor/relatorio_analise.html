@@ -1,0 +1,218 @@
+{% load static %}<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Análise da rede - {{ cli.nome }} - {{ an.concluida_em|date:"d-m-Y" }}</title>
+<style>
+  @page { size: A4; margin: 14mm 12mm 16mm; }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font: 13px/1.45 "Segoe UI", Roboto, Arial, sans-serif; color: #1d2430; background: #e9edf2; }
+  .folha { max-width: 210mm; margin: 0 auto; background: #fff; padding: 14mm 12mm; }
+  h1 { font-size: 22px; margin: 0 0 2px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; padding-bottom: 4px; border-bottom: 2px solid #1d2430; break-after: avoid; }
+  p { margin: 0 0 6px; }
+  .sub { color: #5a6474; }
+  .cab { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; border-bottom: 3px solid #1f6feb; padding-bottom: 10px; }
+  .cab .empresa { text-align: right; font-size: 12px; color: #5a6474; }
+  .cab .empresa b { display: block; font-size: 15px; color: #1d2430; }
+  .dados { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 14px; margin: 12px 0 4px; font-size: 12px; }
+  .dados span { display: block; color: #5a6474; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+  /* status: cor + ícone + rótulo, nunca só a cor */
+  .s-ok { --c: #1a7f37; --f: #e6f4ea; }
+  .s-atencao { --c: #9a6700; --f: #fff4d6; }
+  .s-ruim { --c: #c62828; --f: #fde8e8; }
+  .s-fora { --c: #57606a; --f: #eef0f3; }
+  .s-info { --c: #1f6feb; --f: #e7f0fd; }
+  .selo { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 10px; font-size: 11px; font-weight: 600; color: var(--c); background: var(--f); white-space: nowrap; }
+  .selo b { font-size: 10px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+  .tile { border: 1px solid #d5dbe3; border-left: 5px solid var(--c); border-radius: 6px; padding: 8px 10px; }
+  .tile .n { font-size: 24px; font-weight: 700; line-height: 1; display: block; margin-bottom: 4px; }
+  .conc { border: 1px solid #d5dbe3; border-left: 5px solid var(--c); border-radius: 6px; padding: 9px 12px; margin-bottom: 8px; break-inside: avoid; }
+  .conc h3 { font-size: 14px; margin: 0 0 4px; display: flex; gap: 8px; align-items: center; }
+  .conc .env { font-size: 12px; color: #5a6474; }
+  .conc .fazer { margin-top: 5px; font-size: 12px; background: #f5f7fa; border-radius: 4px; padding: 5px 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .03em; color: #5a6474; border-bottom: 1.5px solid #9aa4b2; padding: 5px 6px; }
+  td { border-bottom: 1px solid #e3e7ed; padding: 5px 6px; vertical-align: top; }
+  tr { break-inside: avoid; }
+  td.num, th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .orc td.valor { width: 90px; border-bottom: 1px solid #9aa4b2; }
+  .orc tfoot td { font-weight: 700; border-bottom: none; padding-top: 8px; }
+  .mapa { font-size: 11px; }
+  .mapa .linha { display: grid; grid-template-columns: 170px 1fr 46px; gap: 8px; align-items: center; padding: 2px 0; break-inside: avoid; }
+  .mapa .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mapa .cel { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; height: 13px; }
+  .mapa .cel i { border-radius: 2px; }
+  .t-o { background: #b7dfc2; } .t-p { background: #e6a700; } .t-x { background: #c62828; } .t-f { background: #9aa4b2; }
+  .legenda { display: flex; gap: 14px; font-size: 11px; color: #5a6474; margin: 6px 0 2px; flex-wrap: wrap; }
+  .legenda i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+  .grupo { display: inline-block; font-size: 10px; font-weight: 700; padding: 0 4px; border: 1px solid #1d2430; border-radius: 3px; margin-left: 4px; }
+  .barras .linha { display: grid; grid-template-columns: 170px 1fr 52px; gap: 8px; align-items: center; padding: 2px 0; font-size: 11.5px; }
+  .barras .trilho { height: 12px; background: #eef0f3; border-radius: 3px; }
+  .barras .trilho i { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--c); }
+  .nota { font-size: 11px; color: #5a6474; }
+  .assin { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 46px; font-size: 12px; text-align: center; break-inside: avoid; }
+  .assin div { border-top: 1px solid #1d2430; padding-top: 4px; }
+  .rodape { margin-top: 18px; font-size: 10.5px; color: #8a94a3; border-top: 1px solid #e3e7ed; padding-top: 6px; }
+  .quebra { break-before: page; }
+  .barra-acoes { position: sticky; top: 0; z-index: 2; display: flex; gap: 10px; justify-content: center; align-items: center;
+                 padding: 10px; background: #1d2430; color: #fff; font-size: 13px; }
+  .barra-acoes button { font: inherit; font-weight: 600; padding: 7px 16px; border-radius: 6px; border: 0; background: #4f8cff; color: #fff; cursor: pointer; }
+  @media print {
+    body { background: #fff; }
+    .folha { padding: 0; max-width: none; }
+    .barra-acoes { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="barra-acoes">
+  <button type="button" onclick="window.print()">Salvar em PDF / Imprimir</button>
+  <span>Na janela de impressão, escolha <b>Salvar como PDF</b> no destino.</span>
+</div>
+
+<div class="folha">
+  <header class="cab">
+    <div>
+      <h1>Relatório de análise da rede local</h1>
+      <p class="sub">{{ cli.nome }}{% if cli.cidade %} · {{ cli.cidade }}{% endif %}{% if cli.endereco %} · {{ cli.endereco }}{% endif %}</p>
+    </div>
+    <div class="empresa"><b>{{ empresa }}</b>
+      {% if conta.telefone %}{{ conta.telefone }}<br>{% endif %}{% if conta.email %}{{ conta.email }}<br>{% endif %}
+      {% if conta.documento %}{{ conta.documento }}{% endif %}</div>
+  </header>
+
+  <div class="dados">
+    <div><span>Medido em</span>{{ an.concluida_em|date:"d/m/Y" }} às {{ an.concluida_em|time:"H:i" }}</div>
+    <div><span>Medição</span>{{ r.rodadas }} rodadas de {{ r.intervalo_s }} s</div>
+    <div><span>Aparelhos medidos</span>{{ resumo.medidos }}</div>
+    <div><span>Agente</span>{{ agente|default:"—" }}</div>
+  </div>
+
+  <h2>Resumo</h2>
+  <div class="tiles">
+    <div class="tile s-ruim"><span class="n">{{ resumo.ruim|default:0 }}</span><span class="selo"><b>✕</b>Ruim</span></div>
+    <div class="tile s-atencao"><span class="n">{{ resumo.atencao|default:0 }}</span><span class="selo"><b>!</b>Atenção</span></div>
+    <div class="tile s-fora"><span class="n">{{ resumo.fora|default:0 }}</span><span class="selo"><b>–</b>Sem resposta</span></div>
+    <div class="tile s-ok"><span class="n">{{ resumo.ok|default:0 }}</span><span class="selo"><b>✓</b>OK</span></div>
+  </div>
+  <p class="nota">Todos os aparelhos foram testados ao mesmo tempo, uma vez por segundo. Aparelhos que perdem pacotes nos
+    mesmos instantes estão no mesmo trecho da rede (switch, cabo ou fonte). A latência de cada aparelho é comparada com o
+    normal dele nos últimos 7 dias.</p>
+
+  <h2>Onde está o problema</h2>
+  {% for c in conclusoes %}
+  <div class="conc s-{{ c.gravidade }}">
+    <h3><span class="selo"><b>{{ c.rotulo.1 }}</b>{{ c.rotulo.0 }}</span>{{ c.titulo }}</h3>
+    <p>{{ c.texto }}</p>
+    {% if c.aparelhos %}<p class="env"><b>Envolvidos:</b> {{ c.aparelhos|join:", " }}</p>{% endif %}
+    {% if c.acao %}<p class="fazer"><b>O que fazer:</b> {{ c.acao }}</p>{% endif %}
+  </div>
+  {% endfor %}
+
+  {% if orcamento %}
+  <h2>Itens para orçamento</h2>
+  <table class="orc">
+    <thead><tr><th>#</th><th>Prioridade</th><th>Equipamento / trecho suspeito</th><th>Serviço ou troca sugerida</th><th class="num">Valor (R$)</th></tr></thead>
+    <tbody>
+    {% for c in orcamento %}
+      <tr class="s-{{ c.gravidade }}">
+        <td>{{ forloop.counter }}</td>
+        <td><span class="selo"><b>{{ c.rotulo.1 }}</b>{% if c.gravidade == "ruim" %}Alta{% else %}Média{% endif %}</span></td>
+        <td><b>{{ c.suspeito|default:c.titulo }}</b>{% if c.aparelhos %}<br><span class="nota">Afeta: {{ c.aparelhos|join:", " }}</span>{% endif %}</td>
+        <td>{{ c.acao|default:"Verificar e substituir se confirmado o defeito." }}</td>
+        <td class="valor"></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    <tfoot><tr><td colspan="4" class="num">Total</td><td class="valor"></td></tr></tfoot>
+  </table>
+  <p class="nota">Valores a preencher pelo técnico. A medição aponta o trecho provável; confirme no local antes da troca.</p>
+  {% endif %}
+
+  {% if mapa %}
+  <h2>Linha do tempo da medição</h2>
+  <p class="nota">Cada quadrado é um teste (1 por segundo). Colunas vermelhas em várias linhas ao mesmo tempo = aparelhos que
+    falharam juntos (mesmo trecho da rede). Grupos marcados como G1, G2…</p>
+  <div class="legenda">
+    <span><i class="t-o"></i>Respondeu</span><span><i class="t-p"></i>Pico de latência</span>
+    <span><i class="t-x"></i>Perdeu o pacote</span><span><i class="t-f"></i>Não respondeu</span>
+  </div>
+  <div class="mapa">
+    {% for a in mapa %}
+    <div class="linha">
+      <span class="nome" title="{{ a.nome }}">{{ a.nome }}{% if a.grupo %}<span class="grupo">G{{ a.grupo }}</span>{% endif %}</span>
+      <span class="cel">{% for t in a.celulas %}<i class="t-{{ t }}"></i>{% endfor %}</span>
+      <span class="num">{% if a.nota == "fora" %}—{% else %}{{ a.perda|floatformat:"-1" }}%{% endif %}</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if barras %}
+  <h2>Perda de pacotes</h2>
+  <div class="barras">
+    {% for a in barras %}
+    <div class="linha s-{{ a.nota }}">
+      <span class="nome">{{ a.nome }}</span>
+      <span class="trilho"><i style="width: {{ a.largura }}%"></i></span>
+      <span class="num">{{ a.perda|floatformat:"-1" }}%</span>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <h2>Todos os aparelhos medidos</h2>
+  <table>
+    <thead><tr><th>Aparelho</th><th>IP</th><th>Estado</th><th class="num">Perda</th><th class="num">Média</th>
+      <th class="num">Normal (7 d)</th><th class="num">Variação</th><th>Observação</th></tr></thead>
+    <tbody>
+    {% for a in aparelhos %}
+      <tr class="s-{{ a.nota }}">
+        <td><b>{{ a.nome }}</b>{% if a.grupo %}<span class="grupo">G{{ a.grupo }}</span>{% endif %}
+          {% if a.fabricante_nome or a.modelo %}<br><span class="nota">{{ a.fabricante_nome }} {{ a.modelo }}</span>{% endif %}</td>
+        <td>{{ a.ip }}</td>
+        <td><span class="selo"><b>{{ a.rotulo.1 }}</b>{{ a.rotulo.0 }}</span></td>
+        <td class="num">{% if a.perda is not None %}{{ a.perda|floatformat:"-1" }}%{% else %}—{% endif %}</td>
+        <td class="num">{% if a.media is not None %}{{ a.media|floatformat:1 }} ms{% else %}—{% endif %}</td>
+        <td class="num">{% if a.base_lat %}{{ a.base_lat|floatformat:1 }} ms{% else %}—{% endif %}</td>
+        <td class="num">{% if a.jitter is not None %}{{ a.jitter|floatformat:1 }} ms{% else %}—{% endif %}</td>
+        <td>{{ a.motivos|join:"; " }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  {% if rede.nao_cadastrados %}
+  <h2>Aparelhos encontrados na rede sem cadastro</h2>
+  <table>
+    <thead><tr><th>IP</th><th>MAC</th><th>Fabricante provável</th><th class="num">Ping</th></tr></thead>
+    <tbody>
+    {% for a in rede.nao_cadastrados %}
+      <tr><td>{{ a.ip }}</td><td>{{ a.mac|default:"—" }}</td><td>{{ a.fabricante|default:"—" }}</td>
+        <td class="num">{% if a.ping_ms is not None %}{{ a.ping_ms|floatformat:1 }} ms{% else %}—{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if pc.placas or pc.avisos %}
+  <h2>PC do agente</h2>
+  {% for p in pc.placas %}<p>{{ p.nome }} — {{ p.descricao }}{% if p.velocidade %} · {{ p.velocidade }}{% endif %}</p>{% endfor %}
+  {% for aviso in pc.avisos %}<p class="nota">⚠ {{ aviso }}</p>{% endfor %}
+  {% endif %}
+
+  <div class="assin">
+    <div>{{ empresa }}<br><span class="nota">Responsável técnico</span></div>
+    <div>{{ cli.nome }}<br><span class="nota">Cliente</span></div>
+  </div>
+
+  <p class="rodape">Gerado pelo E-Monitor em {{ gerado_em|date:"d/m/Y H:i" }} por {{ gerado_por }}. A análise mostra o
+    estado da rede durante os {{ r.rodadas }} segundos medidos; problemas intermitentes podem não aparecer em uma única medição.</p>
+</div>
+{% if imprimir %}<script>window.addEventListener("load", () => setTimeout(() => window.print(), 300));</script>{% endif %}
+</body>
+</html>

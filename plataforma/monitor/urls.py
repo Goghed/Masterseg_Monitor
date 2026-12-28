@@ -51,6 +51,8 @@ urlpatterns = [
     path("api/agentes/", views.api_agentes, name="api_agentes"),
     path("api/agentes/<int:pk>/comando/", views.api_agente_comando, name="api_agente_comando"),
     path("api/cliente/<str:chave>/analise-rede/", views.api_analise_rede, name="api_analise_rede"),
+    path("cliente/<str:chave>/analise-rede/<int:pk>/relatorio/", views.relatorio_analise_rede,
+         name="relatorio_analise_rede"),
 
     path("api/agente/config/", api_agente.config, name="api_agente_config"),
     path("api/agente/relatorio/", api_agente.relatorio, name="api_agente_relatorio"),
