@@ -87,8 +87,16 @@ if ($Url.StartsWith("http://") -and -not $SemTls) {
 if (Get-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue) {
     Passo "Parando a versão instalada"
     Stop-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue
-    Get-Process masterseg-agente, pythonw -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$Destino*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+}
+# Sempre, mesmo sem tarefa (sobra de desinstalação antiga). O pythonw do venv é só um
+# lançador: o processo que roda o agente é o pythonw do Python do sistema, fora de
+# $Destino, então procura também pela linha de comando.
+$velhos = Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe' OR Name='masterseg-agente.exe'" |
+    Where-Object { $_.ExecutablePath -like "$Destino*" -or $_.CommandLine -like "*$Destino*" }
+if ($velhos) {
+    Write-Host "Encerrando $(@($velhos).Count) processo(s) do agente antigo."
+    $velhos | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep 2
 }
 
 # ------------------------------------------------------------------ copiar arquivos

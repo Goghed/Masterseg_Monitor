@@ -40,8 +40,10 @@ $linhas | Set-Content $Ini -Encoding UTF8
 
 Write-Host "Reiniciando o agente..."
 Stop-ScheduledTask -TaskName $Tarefa -ErrorAction SilentlyContinue
-Get-Process pythonw, masterseg-agente -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -like "C:\MasterSeg\Agente*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+# O pythonw do venv é só um lançador: o agente roda no pythonw do sistema (fora da pasta).
+Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe' OR Name='masterseg-agente.exe'" |
+    Where-Object { $_.ExecutablePath -like "C:\MasterSeg\Agente*" -or $_.CommandLine -like "*C:\MasterSeg\Agente*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Start-Sleep 2
 Start-ScheduledTask -TaskName $Tarefa
 Start-Sleep 12
