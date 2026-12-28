@@ -1168,3 +1168,127 @@ class SiteTest(TestCase):
             r = self.client.post(reverse("login"), {"username": "operador", "password": "Senha#forte1"})
             self.assertRedirects(r, reverse("dashboard"))
             self.assertEqual(self.client.post(reverse("plat_acessar"), {"codigo": revenda.codigo}).status_code, 404)
+
+
+class AnaliseRedeTest(TestCase):
+    """"Analisar rede local": conclusões a partir das medidas do agente."""
+
+    def _eq(self, nome, ip, depende=None, **extra):
+        return {"nome": nome, "ip": ip, "categoria": "camera", "depende_de_id": depende, "mac": "", **extra}
+
+    @staticmethod
+    def _amostras(perdas=(), base=1.0, picos=()):
+        return [None if i in perdas else (base + 80 if i in picos else base) for i in range(30)]
+
+    def _rodar(self, itens, equipamentos, bases=None, rede=None, pc=None):
+        from .rede_local import diagnosticar
+        return diagnosticar({"rodadas": 30, "intervalo_s": 1.0, "itens": itens, "rede": rede or {}, "pc": pc or {}},
+                            equipamentos, bases or {})
+
+    def test_aparelhos_do_mesmo_switch_falham_juntos(self):
+        eqs = {1: self._eq("Switch Bloco A", "10.0.0.20", categoria="switch"),
+               2: self._eq("Cam A1", "10.0.0.21", 1), 3: self._eq("Cam A2", "10.0.0.22", 1),
+               4: self._eq("Cam A3", "10.0.0.23", 1), 5: self._eq("Cam B1", "10.0.0.31"),
+               6: self._eq("Cam B2", "10.0.0.32")}
+        juntas = (3, 4, 11, 12, 20, 27)
+        itens = [{"id": 1, "metodo": "icmp", "amostras": self._amostras()}]
+        itens += [{"id": i, "metodo": "icmp", "amostras": self._amostras(juntas)} for i in (2, 3, 4)]
+        itens += [{"id": i, "metodo": "icmp", "amostras": self._amostras()} for i in (5, 6)]
+        itens += [{"extra": "gateway_pc", "ip": "10.0.0.1", "metodo": "icmp", "amostras": self._amostras()},
+                  {"extra": "internet", "ip": "8.8.8.8", "metodo": "icmp", "amostras": self._amostras(base=12)}]
+        r = self._rodar(itens, eqs)
+        primeira = r["conclusoes"][0]
+        self.assertEqual(primeira["titulo"], "Problema provável em Switch Bloco A")
+        self.assertEqual(sorted(primeira["aparelhos"]), ["Cam A1", "Cam A2", "Cam A3"])
+        self.assertEqual(r["resumo"]["grupos"], 1)
+        self.assertEqual(r["resumo"]["ok"], 3)
+        self.assertNotIn("Problema isolado", " ".join(c["titulo"] for c in r["conclusoes"]))
+
+    def test_tudo_falhando_junto_aponta_o_pc_do_agente(self):
+        eqs = {i: self._eq(f"Cam {i}", f"10.0.0.{20 + i}") for i in range(1, 7)}
+        juntas = (2, 9, 15, 22)
+        itens = [{"id": i, "metodo": "icmp", "amostras": self._amostras(juntas)} for i in eqs]
+        itens.append({"extra": "gateway_pc", "ip": "10.0.0.1", "metodo": "icmp", "amostras": self._amostras(juntas)})
+        r = self._rodar(itens, eqs, pc={"placas": [{"nome": "Ethernet", "descricao": "Realtek", "velocidade": "100 Mbps",
+                                                    "full_duplex": True, "erros_rx": 12, "erros_tx": 0}]})
+        c = r["conclusoes"][0]
+        self.assertEqual(c["titulo"], "Quase toda a rede falha nos mesmos instantes")
+        self.assertIn("inclusive o roteador", c["texto"])
+        self.assertIn("100 Mbps", c["acao"])
+        self.assertIn("12 erros", c["acao"])
+
+    def test_internet_ruim_com_rede_boa_e_problema_isolado(self):
+        eqs = {1: self._eq("Cam 1", "10.0.0.21", mac="AA:BB:CC:00:00:01"), 2: self._eq("Cam 2", "10.0.0.22"),
+               3: self._eq("NVR", "10.0.0.5"), 4: self._eq("Cam travada", "10.0.0.24"),
+               5: self._eq("Cam sumida", "10.0.0.25")}
+        itens = [{"id": 1, "metodo": "icmp", "amostras": self._amostras()},
+                 {"id": 2, "metodo": "icmp", "amostras": self._amostras(base=40)},
+                 {"id": 3, "metodo": "icmp", "amostras": self._amostras()},
+                 {"id": 4, "metodo": "nenhum", "amostras": [None] * 30},
+                 {"id": 5, "metodo": "nenhum", "amostras": [None] * 30},
+                 {"extra": "gateway_pc", "ip": "10.0.0.1", "metodo": "icmp", "amostras": self._amostras()},
+                 {"extra": "internet", "ip": "8.8.8.8", "metodo": "icmp",
+                  "amostras": self._amostras(perdas=range(0, 30, 3), base=15)}]
+        rede = {"faixas": ["10.0.0.0/24"], "aparelhos": [
+            {"ip": "10.0.0.21", "mac": "aa-bb-cc-00-00-99"}, {"ip": "10.0.0.24", "mac": "AA:BB:CC:00:00:24"},
+            {"ip": "10.0.0.77", "mac": "44:19:B6:12:34:56", "ping_ms": 2.0}]}
+        r = self._rodar(itens, eqs, bases={2: 2.0}, rede=rede)
+        titulos = [c["titulo"] for c in r["conclusoes"]]
+        self.assertIn("Internet instável", titulos)
+        self.assertIn("Problema isolado em Cam 2", titulos)  # 40 ms contra o normal de 2 ms
+        self.assertIn("Aparelhos na rede, mas sem responder", titulos)
+        self.assertIn("Aparelhos que não responderam", titulos)
+        self.assertIn("IP com outro aparelho", titulos)
+        self.assertEqual(r["rede"]["nao_cadastrados"][0]["fabricante"], "Hikvision")
+        cam2 = next(a for a in r["aparelhos"] if a["nome"] == "Cam 2")
+        self.assertEqual(cam2["nota"], "ruim")
+        self.assertIn("20× acima do normal", cam2["motivos"][0])
+
+    def test_rede_saudavel(self):
+        eqs = {1: self._eq("Cam 1", "10.0.0.21")}
+        r = self._rodar([{"id": 1, "metodo": "icmp", "amostras": self._amostras()}], eqs)
+        self.assertEqual(r["conclusoes"][0]["gravidade"], "ok")
+
+    def test_fluxo_pedido_agente_resultado(self):
+        from .models import AnaliseRede
+        staff = User.objects.create_user("s", password="x", is_staff=True)
+        cli = Cliente.objects.create(nome="Villas", chave="AN-1")
+        ag = Agente.objects.create(cliente=cli, versao="1.0.18")
+        cam = Equipamento.objects.create(cliente=cli, nome="Cam 1", categoria="camera", ip="10.0.0.21")
+        self.client.force_login(staff)
+        url = reverse("api_analise_rede", args=[cli.chave])
+        self.assertEqual(self.client.get(url).json()["atual"]["estado"], "nenhuma")
+        from django.utils import timezone
+        Agente.objects.filter(pk=ag.pk).update(ultimo_contato=timezone.now())
+        r = self.client.post(url)
+        self.assertEqual(r.status_code, 409)  # 1.0.18 ainda não sabe analisar
+        self.assertIn("1.0.19", r.json()["erro"])
+        Agente.objects.filter(pk=ag.pk).update(versao="1.0.19")
+        self.assertEqual(self.client.post(url).json()["analise"]["estado"], "pedida")
+        self.assertEqual(self.client.post(url).json()["analise"]["estado"], "pedida")  # não duplica
+        self.assertEqual(AnaliseRede.objects.count(), 1)
+        ag.refresh_from_db()
+        self.assertEqual(ag.comando, "analisar_rede")
+
+        auth = {"HTTP_AUTHORIZATION": f"Token {ag.token}"}
+        rel = self.client.post(reverse("api_agente_relatorio"), data=json.dumps({"resultados": []}),
+                               content_type="application/json", **auth)
+        self.assertEqual(rel.json()["comando"], "analisar_rede")
+        envio = reverse("api_agente_analise_rede")
+        self.client.post(envio, data=json.dumps({"estado": "andamento"}), content_type="application/json", **auth)
+        self.assertEqual(self.client.get(url).json()["atual"]["estado"], "andamento")
+        dados = {"rodadas": 30, "intervalo_s": 1.0, "duracao_s": 41,
+                 "itens": [{"id": cam.pk, "metodo": "icmp", "amostras": [1.0] * 30}],
+                 "rede": {"faixas": ["10.0.0.0/24"], "aparelhos": []}, "pc": {}}
+        self.client.post(envio, data=json.dumps({"estado": "pronta", "dados": dados}),
+                         content_type="application/json", **auth)
+        resp = self.client.get(url).json()
+        self.assertEqual(resp["atual"]["estado"], "pronta")
+        self.assertEqual(resp["ultima_pronta"]["resultado"]["resumo"]["ok"], 1)
+        # Outra conta não vê a análise deste cliente.
+        from .models import Conta, PerfilUsuario
+        outra = Conta.objects.create(nome="Outra")
+        intruso = User.objects.create_user("i", password="x", is_staff=True)
+        PerfilUsuario.objects.create(usuario=intruso, conta=outra)
+        self.client.force_login(intruso)
+        self.assertEqual(self.client.get(url).status_code, 404)

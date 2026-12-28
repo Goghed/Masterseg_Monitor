@@ -348,6 +348,10 @@
       if (ev.target.open) camsAbertas.add(id); else camsAbertas.delete(id);
     }, true);
 
+    $("#cli-agente").addEventListener("click", (ev) => {
+      if (ev.target.closest("[data-analisar]")) abrirAnalise(chave);
+    });
+
     aoVivo(`/api/cliente/${encodeURIComponent(chave)}/`, (d) => {
       const ag = d.agentes[0];
       $("#cli-agente").dataset.online = ag ? String(ag.online) : "false";
@@ -355,7 +359,8 @@
         <i class="st st-${ag.online ? "online" : "offline"}"></i>
         <div><p class="ag-titulo">${!ag.online ? "Agente sem contato" : ag.pausado ? "Agente pausado: status congelados" : "Agente reportando"}
           <a class="ag-gerenciar" href="${STAFF ? `/cadastros/agentes/${ag.id}/` : "/agentes/"}">${STAFF ? "Editar agente" : "Gerenciar"}</a></p>
-        <p class="ag-sub">${esc(ag.hostname || ag.nome)}${ag.ip_local ? `, ${esc(ag.ip_local)}` : ""}. Último contato ${ha(ag.ultimo_contato)}${ag.versao ? `, versão ${esc(ag.versao)}` : ""}</p></div>`
+        <p class="ag-sub">${esc(ag.hostname || ag.nome)}${ag.ip_local ? `, ${esc(ag.ip_local)}` : ""}. Último contato ${ha(ag.ultimo_contato)}${ag.versao ? `, versão ${esc(ag.versao)}` : ""}</p></div>
+        <button class="cad-botao ag-analisar" type="button" data-analisar>Analisar rede local</button>`
         : `<i class="st st-desconhecido"></i><div><p class="ag-titulo">Nenhum agente cadastrado</p><p class="ag-sub">Crie um em Cadastros para gerar o token.</p></div>`;
 
       const todos = d.secoes.flatMap((s) => s.itens);
@@ -874,6 +879,216 @@
       lista.innerHTML = d.agentes.map(cartaoAgente).join("")
         || `<p class="feed-vazio">Nenhum agente cadastrado. Crie um em Cadastros, no cliente.</p>`;
     });
+  }
+
+  // ------------------------------------------------------------ analisar rede local
+  const NOTA = {
+    ok: { rotulo: "OK", cor: "online", icone: "✓" },
+    atencao: { rotulo: "Atenção", cor: "degradado", icone: "!" },
+    ruim: { rotulo: "Ruim", cor: "offline", icone: "✕" },
+    fora: { rotulo: "Sem resposta", cor: "desconhecido", icone: "–" },
+    info: { rotulo: "Informação", cor: "info", icone: "i" },
+  };
+  const selo = (n) => `<span class="an-selo" data-cor="${NOTA[n].cor}"><b aria-hidden="true">${NOTA[n].icone}</b>${NOTA[n].rotulo}</span>`;
+  const ms = (v) => (v == null ? "—" : `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`);
+  const pct = (v) => (v == null ? "—" : `${v % 1 ? v.toFixed(1) : v}%`);
+  let analiseTimer = null;
+
+  function dialogoAnalise() {
+    let d = $("#analise-rede");
+    if (d) return d;
+    d = document.createElement("dialog");
+    d.id = "analise-rede";
+    d.className = "an-dialogo";
+    d.setAttribute("aria-labelledby", "an-titulo");
+    d.innerHTML = `<div class="an-cab">
+        <div><h2 id="an-titulo">Análise da rede local</h2><p class="an-sub" id="an-sub"></p></div>
+        <div class="an-acoes"><button class="cad-botao cad-botao-forte" type="button" data-an-iniciar>Analisar agora</button>
+          <button class="an-fechar" type="button" data-an-fechar aria-label="Fechar">×</button></div>
+      </div>
+      <div class="an-estado" id="an-estado" aria-live="polite"></div>
+      <div class="an-corpo" id="an-corpo"></div>
+      <div class="an-dica" id="an-dica" role="tooltip" hidden></div>`;
+    document.body.appendChild(d);
+    d.addEventListener("close", () => clearTimeout(analiseTimer));
+    d.addEventListener("click", (ev) => {
+      if (ev.target === d || ev.target.closest("[data-an-fechar]")) d.close();
+      const t = ev.target.closest("[data-an-todos]");
+      if (t) { d.querySelector(".an-mapa").classList.toggle("an-mapa-todos"); t.textContent = t.textContent.startsWith("Mostrar") ? "Mostrar só os com problema" : "Mostrar todos os aparelhos"; }
+    });
+    // Dica ao passar o mouse nas células do mapa e nas barras.
+    const dica = $("#an-dica", d);
+    d.addEventListener("pointerover", (ev) => {
+      const alvo = ev.target.closest("[data-dica]");
+      if (!alvo) { dica.hidden = true; return; }
+      dica.textContent = alvo.dataset.dica;
+      dica.hidden = false;
+      const r = alvo.getBoundingClientRect(), caixa = d.getBoundingClientRect();
+      dica.style.left = `${Math.min(r.left - caixa.left + d.scrollLeft, caixa.width - 260)}px`;
+      dica.style.top = `${r.top - caixa.top + d.scrollTop - 34}px`;
+    });
+    d.addEventListener("pointerleave", () => { dica.hidden = true; });
+    return d;
+  }
+
+  async function abrirAnalise(chave) {
+    const d = dialogoAnalise();
+    d.dataset.chave = chave;
+    $("#an-corpo", d).innerHTML = '<div class="esqueleto" style="height:120px"></div>';
+    $("#an-estado", d).innerHTML = "";
+    if (!d.open) d.showModal();
+    $("[data-an-iniciar]", d).onclick = () => pedirAnalise(chave);
+    await atualizarAnalise(chave);
+  }
+
+  async function pedirAnalise(chave) {
+    const d = dialogoAnalise();
+    const b = $("[data-an-iniciar]", d);
+    b.disabled = true;
+    try {
+      const csrf = $("input[name=csrfmiddlewaretoken]");
+      const resp = await fetch(`/api/cliente/${encodeURIComponent(chave)}/analise-rede/`, {
+        method: "POST", credentials: "same-origin", headers: { "X-CSRFToken": csrf ? csrf.value : "" },
+      });
+      const dados = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(dados.erro || `HTTP ${resp.status}`);
+    } catch (e) {
+      $("#an-estado", d).innerHTML = `<p class="an-aviso" data-cor="offline">${esc(e.message)}</p>`;
+      b.disabled = false;
+      return;
+    }
+    await atualizarAnalise(chave);
+  }
+
+  async function atualizarAnalise(chave) {
+    const d = dialogoAnalise();
+    clearTimeout(analiseTimer);
+    let r;
+    try {
+      r = await buscarJSON(`/api/cliente/${encodeURIComponent(chave)}/analise-rede/`);
+    } catch (e) {
+      $("#an-estado", d).innerHTML = `<p class="an-aviso" data-cor="offline">Não foi possível buscar a análise (${esc(e.message)}).</p>`;
+      return;
+    }
+    const atual = r.atual, pronta = r.ultima_pronta;
+    const rodando = atual.estado === "pedida" || atual.estado === "andamento";
+    $("[data-an-iniciar]", d).disabled = rodando;
+    $("[data-an-iniciar]", d).textContent = pronta ? "Analisar de novo" : "Analisar agora";
+    const est = $("#an-estado", d);
+    if (atual.estado === "pedida") {
+      est.innerHTML = `<div class="an-progresso"><i></i><p><b>Aguardando o agente pegar o pedido</b>, no próximo contato dele (até 30 s).</p></div>`;
+    } else if (atual.estado === "andamento") {
+      const s = Math.round((Date.now() - new Date(atual.iniciada_em)) / 1000);
+      est.innerHTML = `<div class="an-progresso"><i style="--p:${Math.min(95, s / 0.7)}%"></i><p><b>Medindo todos os aparelhos ao mesmo tempo</b> (${s} s de ~70 s). O agente faz 30 rodadas de teste e varre a rede.</p></div>`;
+    } else if (atual.estado === "erro") {
+      est.innerHTML = `<p class="an-aviso" data-cor="offline">A última análise não terminou: ${esc(atual.erro)}</p>`;
+    } else est.innerHTML = "";
+    if (pronta && pronta.resultado) {
+      $("#an-sub", d).textContent = `Medido em ${fmtData(pronta.concluida_em)} às ${fmtHora(pronta.concluida_em)} pelo agente ${pronta.agente}`
+        + ` · ${pronta.resultado.rodadas} rodadas de ${pronta.resultado.intervalo_s} s · ${pronta.resultado.resumo.medidos} aparelhos`;
+      $("#an-corpo", d).innerHTML = desenharAnalise(pronta.resultado);
+    } else {
+      $("#an-sub", d).textContent = "Ainda não há análise deste cliente.";
+      $("#an-corpo", d).innerHTML = rodando ? "" : `<div class="an-intro">
+        <p>O agente instalado no PC do cliente testa <b>todos os aparelhos ao mesmo tempo</b>, uma vez por segundo, durante 30 segundos, e varre a rede local.</p>
+        <p>Aparelhos que perdem pacotes <b>nos mesmos instantes</b> estão no mesmo trecho da rede (switch, cabo, fonte). Por isso a análise aponta o trecho suspeito mesmo com switches não gerenciáveis.
+          Cada aparelho também é comparado com o <b>normal dele</b> nos últimos 7 dias.</p>
+        <p>Leva cerca de 1 minuto e não altera nada nos equipamentos.</p></div>`;
+    }
+    if (rodando && d.open) analiseTimer = setTimeout(() => atualizarAnalise(chave), 3000);
+  }
+
+  function desenharAnalise(r) {
+    const s = r.resumo;
+    const tiles = ["ruim", "atencao", "fora", "ok"].map((n) => `<div class="an-tile" data-cor="${NOTA[n].cor}">
+      <span class="an-tile-n">${s[n]}</span><span class="an-tile-r">${selo(n)}</span></div>`).join("");
+    const conclusoes = r.conclusoes.map((c) => `<article class="an-conc" data-cor="${NOTA[c.gravidade].cor}">
+        <div class="an-conc-cab">${selo(c.gravidade)}<h3>${esc(c.titulo)}</h3></div>
+        <p>${esc(c.texto)}</p>
+        ${c.aparelhos.length ? `<p class="an-chips">${c.aparelhos.slice(0, 24).map((n) => `<span>${esc(n)}</span>`).join("")}${c.aparelhos.length > 24 ? `<span>+${c.aparelhos.length - 24}</span>` : ""}</p>` : ""}
+        ${c.acao ? `<p class="an-acao"><b>O que fazer:</b> ${esc(c.acao)}</p>` : ""}
+      </article>`).join("");
+    return `<div class="an-tiles">${tiles}</div>
+      <section class="an-secao"><h3 class="an-h">Onde está o problema</h3><div class="an-concs">${conclusoes}</div></section>
+      ${mapaRodadas(r)}
+      <div class="an-duas">${barras(r, "perda", "Perda de pacotes", (v) => pct(v), 100)}${barras(r, "jitter", "Variação da latência (jitter)", (v) => ms(v))}</div>
+      ${tabelaAparelhos(r)}
+      ${blocoRedeEncontrada(r.rede)}
+      ${blocoPc(r.pc)}`;
+  }
+
+  // Mapa: uma linha por aparelho, uma coluna por rodada. Colunas vermelhas alinhadas
+  // em várias linhas = aparelhos que falham juntos.
+  function mapaRodadas(r) {
+    const n = r.rodadas || 30;
+    const linhas = r.aparelhos.map((a) => {
+      const problema = a.extra || a.nota !== "ok" || a.eventos.length;
+      const picos = new Set(a.picos);
+      const celulas = Array.from({ length: n }, (_, i) => {
+        const v = a.amostras[i];
+        const tipo = a.nota === "fora" ? "fora" : v == null ? "perda" : picos.has(i) ? "pico" : "ok";
+        const txt = tipo === "perda" ? "perdido" : tipo === "fora" ? "sem resposta" : `${ms(v)}${tipo === "pico" ? " (pico)" : ""}`;
+        return `<i data-t="${tipo}" data-dica="${esc(a.nome)} · ${i + 1}ª rodada: ${txt}"></i>`;
+      }).join("");
+      return `<div class="an-linha${problema ? "" : " an-linha-ok"}">
+        <span class="an-nome" title="${esc(a.nome)} (${esc(a.ip)})">${a.grupo ? `<b class="an-grupo" title="Grupo ${a.grupo}: falham juntos">G${a.grupo}</b>` : ""}${esc(a.nome)}</span>
+        <span class="an-cel" style="--n:${n}">${celulas}</span></div>`;
+    }).join("");
+    const ok = r.aparelhos.filter((a) => !(a.extra || a.nota !== "ok" || a.eventos.length)).length;
+    return `<section class="an-secao">
+      <h3 class="an-h">Linha do tempo da medição</h3>
+      <p class="an-nota">Cada quadrado é um teste (1 por segundo). Quando várias linhas ficam vermelhas na <b>mesma coluna</b>, esses aparelhos falharam juntos: dividem o mesmo switch, cabo ou fonte (marcados G1, G2…).</p>
+      <ul class="an-legenda"><li><i data-t="ok"></i>Respondeu</li><li><i data-t="pico"></i>Pico de latência</li><li><i data-t="perda"></i>Pacote perdido</li><li><i data-t="fora"></i>Sem resposta</li></ul>
+      <div class="an-mapa">${linhas}</div>
+      ${ok ? `<button class="cad-link" type="button" data-an-todos>Mostrar todos os aparelhos</button> <span class="an-nota">(${ok} sem nenhuma falha estão escondidos)</span>` : ""}
+    </section>`;
+  }
+
+  function barras(r, campo, titulo, fmt, maxFixo) {
+    const minimo = campo === "jitter" ? 1 : 0;  // variação abaixo de 1 ms é ruído
+    const itens = r.aparelhos.filter((a) => a[campo] != null && a[campo] > minimo && a.nota !== "fora")
+      .sort((a, b) => b[campo] - a[campo]).slice(0, 12);
+    if (!itens.length) return `<section class="an-secao"><h3 class="an-h">${titulo}</h3><p class="an-nota">Nenhum aparelho com ${campo === "perda" ? "perda" : "variação"} durante a medição.</p></section>`;
+    const max = maxFixo || Math.max(...itens.map((a) => a[campo])) * 1.1;
+    return `<section class="an-secao"><h3 class="an-h">${titulo}</h3>
+      <div class="an-barras">${itens.map((a) => `<div class="an-barra" data-dica="${esc(a.nome)}: ${fmt(a[campo])}">
+        <span class="an-nome" title="${esc(a.nome)}">${esc(a.nome)}</span>
+        <span class="an-trilho"><i data-cor="${NOTA[a.nota].cor}" style="width:${Math.max(1.5, (100 * a[campo]) / max)}%"></i></span>
+        <span class="an-valor">${fmt(a[campo])}</span></div>`).join("")}</div>
+      <p class="an-nota">Os ${itens.length} piores. A cor é o estado do aparelho: ${selo("ruim")} ${selo("atencao")} ${selo("ok")}</p></section>`;
+  }
+
+  function tabelaAparelhos(r) {
+    const linhas = r.aparelhos.map((a) => `<tr>
+      <td>${esc(a.nome)}<span class="cad-sub">${esc(a.ip)}${a.metodo === "tcp" ? ` · porta ${a.porta}` : ""}</span></td>
+      <td>${selo(a.nota)}</td><td class="num">${pct(a.perda)}</td><td class="num">${ms(a.media)}</td>
+      <td class="num">${ms(a.base_lat)}</td><td class="num">${ms(a.p95)}</td><td class="num">${ms(a.jitter)}</td>
+      <td>${esc(a.motivos.join("; ")) || "—"}</td></tr>`).join("");
+    return `<details class="an-secao an-detalhes"><summary class="an-h">Todos os aparelhos medidos (${r.aparelhos.length})</summary>
+      <div class="cad-tabela-rolagem"><table class="cad-tabela an-tabela">
+        <thead><tr><th>Aparelho</th><th>Estado</th><th class="num">Perda</th><th class="num">Latência</th><th class="num">Normal (7 dias)</th><th class="num">Pior 5%</th><th class="num">Jitter</th><th>Motivo</th></tr></thead>
+        <tbody>${linhas}</tbody></table></div></details>`;
+  }
+
+  function blocoRedeEncontrada(rede) {
+    if (!rede) return "";
+    if (rede.erro) return `<section class="an-secao"><h3 class="an-h">Varredura da rede</h3><p class="an-nota">Não foi possível varrer a rede: ${esc(rede.erro)}</p></section>`;
+    const novos = rede.nao_cadastrados || [];
+    return `<details class="an-secao an-detalhes"${novos.length && novos.length <= 15 ? " open" : ""}>
+      <summary class="an-h">Rede encontrada: ${rede.total} aparelho${rede.total === 1 ? "" : "s"} em ${esc((rede.faixas || []).join(", ") || "—")}, ${novos.length} sem cadastro</summary>
+      ${novos.length ? `<div class="cad-tabela-rolagem"><table class="cad-tabela an-tabela"><thead><tr><th>IP</th><th>MAC</th><th>Fabricante (pelo MAC)</th><th class="num">Ping</th></tr></thead>
+        <tbody>${novos.map((a) => `<tr><td class="mono">${esc(a.ip)}</td><td class="mono">${esc(a.mac || "—")}</td><td>${esc(a.fabricante || "—")}</td><td class="num">${a.ping_ms == null ? "não responde" : ms(a.ping_ms)}</td></tr>`).join("")}</tbody></table></div>`
+        : `<p class="an-nota">Todos os aparelhos encontrados estão cadastrados.</p>`}</details>`;
+  }
+
+  function blocoPc(pc) {
+    if (!pc || !(pc.placas || []).length) return "";
+    return `<details class="an-secao an-detalhes"><summary class="an-h">PC do agente${pc.ip ? ` (${esc(pc.ip)})` : ""}</summary>
+      ${pc.avisos.length ? pc.avisos.map((t) => `<p class="an-aviso" data-cor="degradado">${esc(t)}</p>`).join("") : `<p class="an-nota">Placa de rede sem erros.</p>`}
+      <div class="cad-tabela-rolagem"><table class="cad-tabela an-tabela"><thead><tr><th>Placa</th><th>Velocidade</th><th class="num">Erros</th><th class="num">Descartes</th></tr></thead>
+      <tbody>${pc.placas.map((p) => `<tr><td>${esc(p.nome)}<span class="cad-sub">${esc(p.descricao || "")}</span></td><td>${esc(p.velocidade || "—")}${p.full_duplex === false ? " (half-duplex)" : ""}</td>
+        <td class="num">${(p.erros_rx || 0) + (p.erros_tx || 0)}</td><td class="num">${(p.descartes_rx || 0) + (p.descartes_tx || 0)}</td></tr>`).join("")}</tbody></table></div>
+      ${pc.gateway ? `<p class="an-nota">Gateway do PC: ${esc(pc.gateway)}</p>` : ""}</details>`;
   }
 
   // ------------------------------------------------------------ início

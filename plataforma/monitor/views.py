@@ -461,3 +461,58 @@ def foto_camera(request, pk):
     resp = HttpResponse(bytes(foto.imagem), content_type="image/jpeg")
     resp["Cache-Control"] = "private, max-age=86400"  # a URL muda (?t=) quando chega foto nova
     return resp
+
+
+# ---------------------------------------------------------------- analisar rede local
+VERSAO_ANALISE = (1, 0, 19)
+ESPERA_AGENTE = timedelta(minutes=4)    # pedida e o agente não começou
+ESPERA_MEDICAO = timedelta(minutes=6)   # começou e não terminou
+
+
+def _analise_json(a):
+    if not a:
+        return {"estado": "nenhuma"}
+    agora = timezone.now()
+    estado, erro = a.estado, a.erro
+    if estado == a.Estado.PEDIDA and agora - a.pedida_em > ESPERA_AGENTE:
+        estado, erro = "erro", "O agente não pegou o pedido. Confira se ele está comunicando e tente de novo."
+    elif estado == a.Estado.ANDAMENTO and a.iniciada_em and agora - a.iniciada_em > ESPERA_MEDICAO:
+        estado, erro = "erro", "O agente começou a medir mas não mandou o resultado. Tente de novo."
+    return {"id": a.pk, "estado": estado, "erro": erro, "pedida_em": _iso(a.pedida_em), "pedida_por": a.pedida_por,
+            "iniciada_em": _iso(a.iniciada_em), "concluida_em": _iso(a.concluida_em),
+            "agente": a.agente.hostname or a.agente.nome if a.agente else "",
+            "resultado": a.resultado if estado == a.Estado.PRONTA else None}
+
+
+@login_required
+def api_analise_rede(request, chave):
+    """GET: a análise mais recente (e a última pronta). POST: pede uma nova ao agente."""
+    from .models import AnaliseRede
+    cli = get_object_or_404(Cliente, chave__iexact=chave, conta=conta_de(request))
+    if request.method == "POST":
+        ag = next((a for a in cli.agentes.filter(ativo=True).order_by("pk")), None)
+        if not ag:
+            return JsonResponse({"erro": "Este cliente não tem agente."}, status=409)
+        if _versao(ag.versao) < VERSAO_ANALISE:
+            return JsonResponse({"erro": f"O agente está na versão {ag.versao or '?'}: a análise da rede precisa da "
+                                         "1.0.19 ou mais nova. Atualize o agente em Agentes."}, status=409)
+        if not ag.online:
+            return JsonResponse({"erro": "O agente está sem contato: a análise roda no PC dele."}, status=409)
+        if ag.comando and ag.comando != Agente.Comando.ANALISAR_REDE:
+            return JsonResponse({"erro": f"O agente ainda vai receber outro comando ({ag.get_comando_display()}). "
+                                         "Tente de novo em um minuto."}, status=409)
+        aberta = AnaliseRede.objects.filter(cliente=cli, estado__in=[AnaliseRede.Estado.PEDIDA,
+                                                                     AnaliseRede.Estado.ANDAMENTO]).first()
+        if aberta and _analise_json(aberta)["estado"] != "erro":
+            return JsonResponse({"ok": True, "analise": _analise_json(aberta)})
+        if aberta:
+            aberta.estado, aberta.erro = AnaliseRede.Estado.ERRO, _analise_json(aberta)["erro"]
+            aberta.save(update_fields=["estado", "erro"])
+        nova = AnaliseRede.objects.create(cliente=cli, agente=ag, pedida_por=request.user.get_username())
+        Agente.objects.filter(pk=ag.pk).update(comando=Agente.Comando.ANALISAR_REDE, comando_pedido_em=timezone.now(),
+                                               comando_pedido_por=request.user.get_username())
+        return JsonResponse({"ok": True, "analise": _analise_json(nova)})
+    atual = AnaliseRede.objects.filter(cliente=cli).select_related("agente").first()
+    pronta = atual if atual and atual.estado == AnaliseRede.Estado.PRONTA else (
+        AnaliseRede.objects.filter(cliente=cli, estado=AnaliseRede.Estado.PRONTA).select_related("agente").first())
+    return JsonResponse({"atual": _analise_json(atual), "ultima_pronta": _analise_json(pronta) if pronta else None})

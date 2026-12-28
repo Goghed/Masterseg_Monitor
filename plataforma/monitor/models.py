@@ -214,6 +214,7 @@ class Agente(models.Model):
         RECARREGAR = "recarregar", "Recarregar cadastro"
         FOTOS = "fotos", "Tirar fotos das câmeras"
         ATUALIZAR = "atualizar", "Atualizar o agente"
+        ANALISAR_REDE = "analisar_rede", "Analisar a rede local"
 
     comando = models.CharField(max_length=20, choices=Comando.choices, blank=True)
     comando_pedido_em = models.DateTimeField(null=True, blank=True)
@@ -396,6 +397,36 @@ class Metrica(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["equipamento", "ts"])]
+
+
+class AnaliseRede(models.Model):
+    """"Analisar rede local": o agente mede todos os aparelhos juntos e a plataforma
+    cruza as medidas para apontar onde está o problema (ver rede_local.py)."""
+
+    class Estado(models.TextChoices):
+        PEDIDA = "pedida", "Aguardando o agente"
+        ANDAMENTO = "andamento", "Medindo a rede"
+        PRONTA = "pronta", "Pronta"
+        ERRO = "erro", "Erro"
+
+    cliente = models.ForeignKey(Cliente, on_delete=models.CASCADE, related_name="analises_rede")
+    agente = models.ForeignKey(Agente, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    estado = models.CharField(max_length=10, choices=Estado.choices, default=Estado.PEDIDA)
+    pedida_em = models.DateTimeField(default=timezone.now)
+    pedida_por = models.CharField(max_length=150, blank=True)
+    iniciada_em = models.DateTimeField(null=True, blank=True)
+    concluida_em = models.DateTimeField(null=True, blank=True)
+    erro = models.CharField(max_length=300, blank=True)
+    dados = models.JSONField(default=dict, blank=True)       # o que o agente mediu
+    resultado = models.JSONField(default=dict, blank=True)   # conclusões e números para a tela
+
+    class Meta:
+        ordering = ["-pedida_em"]
+        verbose_name = "análise da rede"
+        verbose_name_plural = "análises da rede"
+
+    def __str__(self):
+        return f"Análise da rede de {self.cliente} ({self.pedida_em:%d/%m %H:%M})"
 
 
 class Evento(models.Model):

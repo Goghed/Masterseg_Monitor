@@ -13,7 +13,7 @@ python -m pip install --quiet --upgrade pip
 python -m pip install --quiet -r requirements.txt pyinstaller librouteros || goto :erro
 pyinstaller --noconfirm --clean --onefile --console --uac-admin ^
   --name E-Monitor-Agente-Instalador --version-file windows\versao.txt ^
-  --hidden-import librouteros --hidden-import agente --hidden-import receptor --hidden-import verificacoes --hidden-import fotos ^
+  --hidden-import librouteros --hidden-import agente --hidden-import receptor --hidden-import verificacoes --hidden-import fotos --hidden-import analise_rede ^
   --collect-submodules drivers instalador.py || goto :erro
 copy /y dist\E-Monitor-Agente-Instalador.exe windows\E-Monitor-Agente-Instalador.exe >nul
 :: Assina para a atualizacao automatica (chave em %USERPROFILE%\.masterseg\agente_assinatura.pem).

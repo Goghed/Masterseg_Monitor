@@ -29,13 +29,14 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import analise_rede  # noqa: E402
 from drivers import CATEGORIAS_SEM_API, DRIVERS, escolher_driver  # noqa: E402
 from drivers.base import ErroDriver, SenhaRecusada  # noqa: E402
 from fotos import tirar_foto  # noqa: E402
 from receptor import PORTA_PADRAO, Receptor  # noqa: E402
 from verificacoes import alcancavel  # noqa: E402
 
-VERSAO = "1.0.18"
+VERSAO = "1.0.19"
 log = logging.getLogger("agente")
 
 # Atualização automática: o agente só se troca por um .exe assinado com esta chave
@@ -90,6 +91,7 @@ class Agente:
         # Atualização: não tenta de novo antes disto depois de uma falha.
         self.atualizar_depois = 0
         self.saindo_para_atualizar = False
+        self.analise = None  # thread da "Analisar rede local"
 
     # ------------------------------------------------------------ plataforma
     def carregar_config(self):
@@ -330,8 +332,29 @@ class Agente:
         elif comando == "atualizar":
             self.atualizar_depois = 0
             self.atualizar()
+        elif comando == "analisar_rede":
+            if not (self.analise and self.analise.is_alive()):
+                self.analise = threading.Thread(target=self.analisar_rede, name="analise-rede", daemon=True)
+                self.analise.start()
         else:
             log.warning("Comando desconhecido ignorado: %s", comando)
+
+    # ------------------------------------------------------------ análise da rede
+    def analisar_rede(self):
+        """Comando "analisar_rede": mede todos os aparelhos juntos (~1 min) e manda à plataforma."""
+        url = f"{self.url}/api/agente/analise-rede/"
+        try:
+            self.http.post(url, json={"estado": "andamento"}, timeout=30)
+            log.warning("Análise da rede local iniciada (%d equipamentos)", len(self.equipamentos))
+            dados = analise_rede.analisar(self.equipamentos, ip_agente=ip_local(), parar=self.parar)
+            self.http.post(url, json={"estado": "pronta", "dados": dados}, timeout=90).raise_for_status()
+            log.warning("Análise da rede local enviada (%.0f s)", dados["duracao_s"])
+        except Exception as exc:  # noqa: BLE001
+            log.exception("Falha na análise da rede local")
+            try:
+                self.http.post(url, json={"estado": "erro", "erro": str(exc)[:300]}, timeout=30)
+            except requests.RequestException:
+                pass
 
     # ------------------------------------------------------------ atualização
     def atualizar(self):

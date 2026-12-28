@@ -175,3 +175,49 @@ def baixar_atualizacao(request):
     resp = FileResponse(open(exe, "rb"), content_type="application/octet-stream")
     resp["Cache-Control"] = "no-store"
     return resp
+
+
+# ---------------------------------------------------------------- análise da rede local
+MAX_ANALISES = 10  # guardadas por cliente
+
+
+@csrf_exempt
+@require_POST
+@autenticar_agente
+def analise_rede(request):
+    """O agente avisa que começou ("andamento") e depois manda as medidas ("pronta")."""
+    from . import rede_local
+    from .models import AnaliseRede
+    try:
+        dados = _corpo_json(request)
+    except ValueError as exc:
+        return JsonResponse({"erro": f"JSON inválido: {exc}"}, status=400)
+    estado = dados.get("estado")
+    if estado not in (AnaliseRede.Estado.ANDAMENTO, AnaliseRede.Estado.PRONTA, AnaliseRede.Estado.ERRO):
+        return JsonResponse({"erro": "estado inválido"}, status=400)
+    cli = request.agente.cliente
+    analise = (AnaliseRede.objects.filter(cliente=cli, estado__in=[AnaliseRede.Estado.PEDIDA,
+                                                                   AnaliseRede.Estado.ANDAMENTO]).first()
+               or AnaliseRede(cliente=cli, pedida_por="agente"))
+    analise.agente = request.agente
+    agora = timezone.now()
+    analise.estado = estado
+    if estado == AnaliseRede.Estado.ANDAMENTO:
+        analise.iniciada_em = agora
+    elif estado == AnaliseRede.Estado.ERRO:
+        analise.erro = str(dados.get("erro") or "erro no agente")[:300]
+        analise.concluida_em = agora
+    else:
+        analise.dados = dados.get("dados") or {}
+        analise.iniciada_em = analise.iniciada_em or agora
+        analise.concluida_em = agora
+        try:
+            rede_local.processar(analise)
+        except Exception as exc:  # noqa: BLE001  (guarda as medidas mesmo se a conclusão falhar)
+            log.exception("Falha ao concluir a análise da rede de %s", cli)
+            analise.estado = AnaliseRede.Estado.ERRO
+            analise.erro = f"Falha ao calcular a análise: {exc}"[:300]
+    analise.save()
+    antigas = AnaliseRede.objects.filter(cliente=cli).values_list("pk", flat=True)[MAX_ANALISES:]
+    AnaliseRede.objects.filter(pk__in=list(antigas)).delete()
+    return JsonResponse({"ok": True})

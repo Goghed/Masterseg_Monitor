@@ -50,11 +50,13 @@ urlpatterns = [
     path("api/cliente/<str:chave>/", views.api_cliente, name="api_cliente"),
     path("api/agentes/", views.api_agentes, name="api_agentes"),
     path("api/agentes/<int:pk>/comando/", views.api_agente_comando, name="api_agente_comando"),
+    path("api/cliente/<str:chave>/analise-rede/", views.api_analise_rede, name="api_analise_rede"),
 
     path("api/agente/config/", api_agente.config, name="api_agente_config"),
     path("api/agente/relatorio/", api_agente.relatorio, name="api_agente_relatorio"),
     path("api/agente/eventos/", api_agente.eventos, name="api_agente_eventos"),
     path("api/agente/foto/<int:pk>/", api_agente.foto, name="api_agente_foto"),
+    path("api/agente/analise-rede/", api_agente.analise_rede, name="api_agente_analise_rede"),
     path("api/agente/atualizacao/", api_agente.versao_disponivel, name="api_agente_atualizacao"),
     path("api/agente/atualizacao/baixar/", api_agente.baixar_atualizacao, name="api_agente_baixar"),
     path("api/equipamento/<int:pk>/foto.jpg", views.foto_camera, name="foto_camera"),
