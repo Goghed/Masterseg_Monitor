@@ -313,6 +313,7 @@ ARQUIVOS_PACOTE = [
     ("verificacoes.py", "verificacoes.py"),
     ("receptor.py", "receptor.py"),
     ("fotos.py", "fotos.py"),
+    ("analise_rede.py", "analise_rede.py"),
     ("requirements.txt", "requirements.txt"),
 ]
 TEXTO_WINDOWS = {".bat", ".ps1", ".txt", ".ini"}
